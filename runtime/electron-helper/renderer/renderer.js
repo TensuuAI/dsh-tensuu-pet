@@ -35,6 +35,10 @@
       notificationsEnabled: true,
       clickSoundEnabled: true,
       idleRandomAnimations: true,
+      idleAnimationIntervalSec: 18,
+      idleQuietMode: false,
+      alwaysOnTop: true,
+      hideOnFullscreen: true,
       automationSilent: false,
     },
     workStatus: { state: null, task: null, sessionId: null, sessionTitle: null, updatedAtMs: 0 },
@@ -100,12 +104,15 @@
 
   function scheduleIdleRandom() {
     if (idleRandomTimer) clearInterval(idleRandomTimer);
-    idleRandomTimer = setInterval(() => {
-      if (!state.config?.idleRandomAnimations) return;
-      if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
-      if (oneShotAnimation) return;
-      playAnimation(picker.pickRandomIdle(), true);
-    }, 18_000);
+    idleRandomTimer = setInterval(
+      () => {
+        if (!state.config?.idleRandomAnimations || state.config?.idleQuietMode) return;
+        if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
+        if (oneShotAnimation) return;
+        playAnimation(picker.pickRandomIdle(), true);
+      },
+      Math.max(8, Number(state.config?.idleAnimationIntervalSec) || 18) * 1000,
+    );
   }
 
   function reportInteractiveRects() {
@@ -240,12 +247,15 @@
     const hasNewInteraction = !isInitial && nextItems.some((i) => !prevIds.has(i.id));
     seenInteractionIds = nextIds;
 
+    const prevInterval = state.config?.idleAnimationIntervalSec;
     state = {
       counter: typeof snapshot?.counter === 'number' ? snapshot.counter : state.counter,
       config: nextConfig,
       workStatus: nextWorkStatus,
       pendingQueue: nextItems,
     };
+    bridge.applyWindowConfig?.(nextConfig);
+    if (prevInterval !== nextConfig?.idleAnimationIntervalSec) scheduleIdleRandom();
 
     if (hasNewInteraction && state.config?.autoExpandCard) {
       const newest = nextItems.find((i) => !prevIds.has(i.id));
@@ -328,6 +338,15 @@
     });
     addItem('空闲随机动作', cfg.idleRandomAnimations !== false ? '开' : '关', () => {
       void apiJson('/config', 'PUT', { idleRandomAnimations: cfg.idleRandomAnimations === false });
+    });
+    addItem('安静空闲', cfg.idleQuietMode ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { idleQuietMode: !cfg.idleQuietMode });
+    });
+    addItem('窗口置顶', cfg.alwaysOnTop !== false ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { alwaysOnTop: cfg.alwaysOnTop === false });
+    });
+    addItem('全屏时隐藏', cfg.hideOnFullscreen !== false ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { hideOnFullscreen: cfg.hideOnFullscreen === false });
     });
 
     menuOpen = true;

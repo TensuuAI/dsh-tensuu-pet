@@ -13,6 +13,7 @@ const { createBridge } = require('./main/bridge.js');
 const { sessionNotifyTag } = require('./main/notify-tag.js');
 const { createTray } = require('./main/tray.js');
 const { createSingleInstance } = require('./platform/single-instance.js');
+const { foregroundIsFullscreen } = require('./platform/fullscreen-watch.js');
 const { dshHomeDir, resolveUserDataDir } = require('./main/user-data.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./platform/host-liveness.js');
 const { POINTER_POLL_MS } = require('./platform/pointer-target.js');
@@ -73,6 +74,11 @@ let taskbarTimer = null;
 let shuttingDown = false;
 let instanceLock = null;
 let standbyTimer = null;
+let fullscreenTimer = null;
+let hiddenForFullscreen = false;
+let userHidden = false;
+let windowAlwaysOnTop = true;
+let hideOnFullscreen = true;
 /** @type {Map<string, Electron.Notification>} */
 const sessionNotifications = new Map();
 
@@ -83,6 +89,7 @@ function shutdown() {
   if (hostTimer) clearInterval(hostTimer);
   if (taskbarTimer) clearInterval(taskbarTimer);
   if (standbyTimer) clearInterval(standbyTimer);
+  if (fullscreenTimer) clearInterval(fullscreenTimer);
   instanceLock?.release();
   trayCtrl?.destroy();
   bridge.close();
@@ -172,7 +179,7 @@ function createWindow() {
     hasShadow: false,
     resizable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
+    alwaysOnTop: windowAlwaysOnTop,
     focusable: true,
     show: true,
     backgroundColor: '#00000000',
@@ -184,8 +191,8 @@ function createWindow() {
     },
   });
 
-  mainWin.setAlwaysOnTop(true, topmostLevel(process.platform));
-  mainWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  applyAlwaysOnTop(windowAlwaysOnTop);
+  mainWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: false });
   mainWin.setIgnoreMouseEvents(true, { forward: true });
   isIgnoringMouse = true;
 
@@ -240,6 +247,40 @@ function createWindow() {
   });
 }
 
+function applyAlwaysOnTop(onTop) {
+  windowAlwaysOnTop = Boolean(onTop);
+  if (!mainWin || mainWin.isDestroyed()) return;
+  mainWin.setAlwaysOnTop(windowAlwaysOnTop, windowAlwaysOnTop ? topmostLevel(process.platform) : 'normal');
+}
+
+function startFullscreenWatch() {
+  if (fullscreenTimer) clearInterval(fullscreenTimer);
+  fullscreenTimer = setInterval(() => {
+    void syncFullscreenVisibility();
+  }, 1500);
+  fullscreenTimer.unref?.();
+}
+
+async function syncFullscreenVisibility() {
+  if (!mainWin || mainWin.isDestroyed() || !hideOnFullscreen) {
+    if (hiddenForFullscreen && mainWin && !mainWin.isDestroyed() && !userHidden) {
+      mainWin.show();
+      hiddenForFullscreen = false;
+    }
+    return;
+  }
+  const fullscreen = await foregroundIsFullscreen(screen.getAllDisplays());
+  if (fullscreen && mainWin.isVisible()) {
+    mainWin.hide();
+    hiddenForFullscreen = true;
+    return;
+  }
+  if (!fullscreen && hiddenForFullscreen && !userHidden) {
+    mainWin.show();
+    hiddenForFullscreen = false;
+  }
+}
+
 function resolveNotificationIcon(iconNameOrKind) {
   const safeName = String(iconNameOrKind || '').replace(/[^a-z0-9_-]/giu, '');
   const candidates = [
@@ -273,9 +314,13 @@ function registerIpc() {
   });
 
   ipcMain.on('pet:set-topmost', (_event, flag) => {
-    if (!mainWin || mainWin.isDestroyed()) return;
-    const onTop = Boolean(flag);
-    mainWin.setAlwaysOnTop(onTop, onTop ? topmostLevel(process.platform) : 'normal');
+    applyAlwaysOnTop(Boolean(flag));
+  });
+
+  ipcMain.on('pet:window-config', (_event, payload) => {
+    hideOnFullscreen = payload?.hideOnFullscreen !== false;
+    applyAlwaysOnTop(payload?.alwaysOnTop !== false);
+    void syncFullscreenVisibility();
   });
 
   ipcMain.on('pet:request-focus', () => {
@@ -344,7 +389,10 @@ async function bootDesktopPet() {
   registerIpc();
   createWindow();
   startPointerPoll();
+  startFullscreenWatch();
   await syncConfigFromHost();
+  hideOnFullscreen = latestConfig.hideOnFullscreen !== false;
+  applyAlwaysOnTop(latestConfig.alwaysOnTop !== false);
 
   if (latestConfig.trayEnabled !== false) {
     try {
@@ -353,8 +401,14 @@ async function bootDesktopPet() {
         isVisible: () => Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible()),
         onToggleVisible: () => {
           if (!mainWin || mainWin.isDestroyed()) return;
-          if (mainWin.isVisible()) mainWin.hide();
-          else mainWin.show();
+          if (mainWin.isVisible()) {
+            userHidden = true;
+            mainWin.hide();
+          } else {
+            userHidden = false;
+            hiddenForFullscreen = false;
+            mainWin.show();
+          }
         },
         onOpenCard: () => {
           if (!mainWin || mainWin.isDestroyed()) return;

@@ -26,6 +26,14 @@ contextBridge.exposeInMainWorld('tensuuPet', {
     ipcRenderer.send('pet:set-topmost', Boolean(flag));
   },
 
+  /** 把窗口相关配置同步给主进程（置顶、全屏隐藏）。 */
+  applyWindowConfig(config) {
+    ipcRenderer.send('pet:window-config', {
+      alwaysOnTop: config?.alwaysOnTop !== false,
+      hideOnFullscreen: config?.hideOnFullscreen !== false,
+    });
+  },
+
   /** 当用户点击卡片里的输入框时请求键盘焦点，使文本输入在各平台可靠生效。 */
   requestKeyboardFocus() {
     ipcRenderer.send('pet:request-focus');

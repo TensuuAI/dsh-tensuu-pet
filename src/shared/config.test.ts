@@ -9,6 +9,10 @@ describe('PetConfig', () => {
     assert.equal(defaults.autoExpandCard, false);
     assert.equal(defaults.notificationsEnabled, true);
     assert.equal(defaults.idleRandomAnimations, true);
+    assert.equal(defaults.idleAnimationIntervalSec, 18);
+    assert.equal(defaults.idleQuietMode, false);
+    assert.equal(defaults.alwaysOnTop, true);
+    assert.equal(defaults.hideOnFullscreen, true);
   });
 
   it('preserves unrelated settings when toggling cards and notifications independently', () => {

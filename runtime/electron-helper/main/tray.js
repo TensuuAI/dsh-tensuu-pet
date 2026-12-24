@@ -101,6 +101,24 @@ function createTray(deps) {
         click: (item) => deps.onUpdateConfig({ idleRandomAnimations: item.checked }),
       },
       {
+        label: '安静空闲（只播待机呼吸）',
+        type: 'checkbox',
+        checked: Boolean(cfg.idleQuietMode),
+        click: (item) => deps.onUpdateConfig({ idleQuietMode: item.checked }),
+      },
+      {
+        label: '窗口置顶',
+        type: 'checkbox',
+        checked: cfg.alwaysOnTop !== false,
+        click: (item) => deps.onUpdateConfig({ alwaysOnTop: item.checked }),
+      },
+      {
+        label: '全屏时隐藏桌宠',
+        type: 'checkbox',
+        checked: cfg.hideOnFullscreen !== false,
+        click: (item) => deps.onUpdateConfig({ hideOnFullscreen: item.checked }),
+      },
+      {
         label: '静默定时自动化回合',
         type: 'checkbox',
         checked: Boolean(cfg.automationSilent),

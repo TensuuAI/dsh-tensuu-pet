@@ -121,7 +121,7 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 
 - **Operating Systems**: Windows, Linux, and macOS. Automatically discovers or downloads Electron for the transparent desktop window on first run.
 - **Headless Environments**: Automatically detects Linux headless sessions (missing `DISPLAY` / `WAYLAND_DISPLAY`) and skips launching the desktop window without affecting the DSH host.
-- **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. Right-click the pet or tray icon to adjust size (small/medium/large), auto-expand card behavior, notifications, click sound, and idle animations.
+- **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. Right-click the pet or tray icon to adjust size (small/medium/large), auto-expand card behavior, notifications, click sound, idle animations, quiet idle, always-on-top, and hide-on-fullscreen.
 
 ---
 

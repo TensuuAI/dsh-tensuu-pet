@@ -39,6 +39,14 @@ export const petConfigSchema = z
     confineToScreen: z.boolean().default(true),
     /** 空闲时是否从全部 115 个素材中随机轮播轻松小动作。 */
     idleRandomAnimations: z.boolean().default(true),
+    /** 空闲随机动作的间隔秒数。 */
+    idleAnimationIntervalSec: z.number().int().min(8).max(300).default(18),
+    /** 安静空闲：只播待机呼吸，不随机插播小动作。 */
+    idleQuietMode: z.boolean().default(false),
+    /** 桌宠窗口是否始终置顶。 */
+    alwaysOnTop: z.boolean().default(true),
+    /** 前台窗口全屏时是否自动隐藏桌宠。 */
+    hideOnFullscreen: z.boolean().default(true),
     /** 唤起 DSH 桌面主窗口使用的自定义协议名（不含 ://）。 */
     revealScheme: z
       .string()
