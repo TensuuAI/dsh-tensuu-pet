@@ -1,42 +1,170 @@
-# @tensuuai/dsh-tensuu-pet
+<p align="center">
+  <img src="assets/logo.png" width="128" alt="@tensuuai/dsh-tensuu-pet logo" />
+</p>
 
-[![npm version](https://img.shields.io/npm/v/@tensuuai/dsh-tensuu-pet)](https://www.npmjs.com/package/@tensuuai/dsh-tensuu-pet)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/TensuuAI)
-[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/izoyo)
+<h1 align="center">@tensuuai/dsh-tensuu-pet（天枢工作桌宠）</h1>
 
-[中文文档](README.zh.md)
+<p align="center">
+  <a href="README.en.md"><strong>English</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#实机界面预览">实机预览</a>
+  &nbsp;·&nbsp;
+  <a href="#六档工作状态与动画预览">动画预览</a>
+  &nbsp;·&nbsp;
+  <a href="#快速安装">快速安装</a>
+  &nbsp;·&nbsp;
+  <a href="#赞助支持sponsor">赞助支持</a>
+</p>
 
-A streamlined, work-focused desktop pet plugin for **DeepSeek Harness (DSH 0.3.x)**.
+<p align="center">
+  <a href="https://www.npmjs.com/package/@tensuuai/dsh-tensuu-pet"><img alt="npm version" src="https://img.shields.io/npm/v/@tensuuai/dsh-tensuu-pet?label=npm&color=blue" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-orange.svg" /></a>
+  <img alt="DSH 0.3.x" src="https://img.shields.io/badge/DSH-0.3.x-8A2BE2" />
+  <img alt="WebM Assets" src="https://img.shields.io/badge/assets-115%20WebM%20animations-ff69b4" />
+  <a href="https://github.com/sponsors/TensuuAI"><img alt="GitHub Sponsors" src="https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors" /></a>
+  <a href="https://ko-fi.com/izoyo"><img alt="Ko-fi" src="https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=kofi&logoColor=white" /></a>
+</p>
 
-It runs strictly as a transparent, always-on-top **OS desktop companion** (no clutter inside the DSH Web UI) so you can stay focused in your IDE, browser, or terminal while immediately seeing when DSH needs your input, approval, or attention.
+面向 **[DeepSeek Harness (DSH 0.3.x)](https://github.com/deepseek-ai/deepseek-harness)** 的轻量化工作型桌面透明桌宠插件。
 
-## Features
+它只运行在系统桌面的**透明悬浮置顶窗口**中（不在 DSH Web 界面内叠加冗余层），让你停留在编辑器、终端或浏览器专注工作时，能第一时间通过桌宠动作与气泡感知任务进展，并直接在桌宠浮卡上完成 **模型提问直答** 与 **工具权限审批**。
 
-- **Direct Answer for Model Questions (`ask_user_question`)**: Intercepts `user-questions/request` in parallel with the DSH Web UI, supports single-select, multi-select, custom free-text answers, multi-question batches, `plan-review` details, CUA confirmations, blocking timeout hold, and timed-out `continued` questions.
-- **Direct Tool Permission Approval (`approval/request`)**: Approve (`allowed-once`) or reject (`rejected`) tool execution requests directly from the floating desktop card without switching windows.
-- **6-Tier Work Status Animations**: Reflects `thinking`, `working`, `result`, `waiting`, `success`, and `error` with concise tool/todo progress bubbles, plus idle random playback across all 115 WebM animation assets.
-- **Multi-Session Pending Queue**: Numeric badge + session switcher tabs when multiple sessions await your input or approval simultaneously.
-- **Native OS Notifications & One-Click Session Jump**: Native notifications on questions, approvals, task completion, errors, and truncation; click to open the pet card or jump straight back to the originating DSH session.
+> **分支说明**：当前 `main` 分支为聚焦日常工作流的精简重构版（`@tensuuai/dsh-tensuu-pet`）；原版上游仓库的历史完整形态已归档在 [`dsh-pet`](https://github.com/TensuuAI/dsh-tensuu-pet/tree/dsh-pet) 分支以供查阅。
 
-## Install
+---
+
+## 实机界面预览
+
+以下为真实 Electron 透明悬浮窗联调 Cordis 宿主的实机截图：
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-idle-status.png" width="320" alt="桌面透明桌宠与工作进度气泡" /><br />
+      <sub><strong>工作状态与进度气泡</strong>（脱敏展示当前工具与任务进展）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-question-card.png" width="320" alt="模型提问直答卡片" /><br />
+      <sub><strong>模型提问直答卡片</strong>（支持方案详情、单选/多选与自定义回答）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-approval-card.png" width="320" alt="工具权限审批卡片" /><br />
+      <sub><strong>工具权限桌面直批</strong>（一键批准本次或拒绝，不泄露敏感参数）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-multi-queue.png" width="320" alt="多会话待办队列与角标" /><br />
+      <sub><strong>多会话待办队列</strong>（红点总数角标 + 顶部标签自由切换）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 核心能力
+
+- **模型提问桌面直答（`ask_user_question`）**：与 DSH 主界面并发监听 `user-questions/request`，支持单选、多选、自定义输入、多题批次、`plan-review` 方案详情与高风险确认；支持无 Web 在线时独立兜底、自动延长阻塞超时（`holdTimeout`），以及超时转入 `continued` 后的补答（`ctx.userQuestions.answer`）。默认采用**非打扰模式**（`autoExpandCard: false`：闪烁提醒环 + 红点角标，点击气泡或桌宠展开卡片）。
+- **工具权限桌面直批（`approval/request`）**：并发接管工具权限审批请求，Web 离线时自动由桌宠接力，在浮卡内一键「批准本次（`allowed-once`）」或「拒绝（`rejected`）」，状态气泡仅显示工具名与摘要，不泄露敏感参数。
+- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡；空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，支持点击回应、拖拽悬空与右键快捷配置菜单。
+- **多会话并发待办队列**：多个会话同时等待提问或审批时，在桌宠与气泡上展示待办总数红点，并在卡片顶部提供多会话标签切换，逐一处理清空。
+- **系统原生通知与一键跳回原会话**：提问、审批、任务完成、报错与截断均发送系统通知；通过极简无头客户端跳转桥（`lib/client.js`），点击卡片「跳转原会话 ↗」或通知即可唤起 DSH 并切回对应会话。
+
+---
+
+## 六档工作状态与动画预览
+
+插件内置完整 **115 份 640×360 透明背景 `.webm`（VP9-Alpha）动画**，以下展示核心工作状态与桌面互动预览（GIF 预览中透明底显示为页面背景色，实际播放为透明）：
+
+**六档工作状态**（依次为：`thinking` 思考 / `working` 工作 / `result` 整理 / `waiting` 等待 / `success` 成功 / `error` 出错）
+
+<p>
+  <img src="docs/images/preview/work-thinking.gif" width="132" alt="工作状态-思考冒泡" title="thinking：思考冒泡" />
+  <img src="docs/images/preview/work-working.gif" width="132" alt="工作状态-忙碌点按" title="working：忙碌点按" />
+  <img src="docs/images/preview/work-result.gif" width="132" alt="工作状态-清点归档" title="result：清点归档" />
+  <img src="docs/images/preview/work-waiting.gif" width="132" alt="工作状态-原地踱步张望" title="waiting：原地踱步张望" />
+  <img src="docs/images/preview/work-success.gif" width="132" alt="工作状态-雀跃庆祝" title="success：雀跃庆祝" />
+  <img src="docs/images/preview/work-error.gif" width="132" alt="工作状态-垂头叹气冒汗" title="error：垂头叹气冒汗" />
+</p>
+
+**待机、点击与拖拽反馈**
+
+<p>
+  <img src="docs/images/preview/idle-breathe.gif" width="132" alt="待机呼吸休闲" title="待机呼吸休闲" />
+  <img src="docs/images/preview/click-wave.gif" width="132" alt="点击回应-元气挥手" title="点击回应-元气挥手" />
+  <img src="docs/images/preview/drag-float.gif" width="132" alt="被鼠标拖拽悬空反馈" title="拖拽悬空反馈" />
+</p>
+
+**角色设定三视图**
+
+<p align="center">
+  <img src="docs/images/character-sheet.png" width="540" alt="大肥鱼女仆鲸鱼娘三视图" />
+</p>
+
+---
+
+## 快速安装
+
+环境要求：**Node.js `>= 22.12.0`**、**DeepSeek Harness `>= 0.3.0-rc.2 < 0.4.0`**。
 
 ```bash
+# DSH Web Profile
 dsh plugin --profile web add @tensuuai/dsh-tensuu-pet
+
+# DSH Desktop Profile（如使用桌面客户端）
+dsh plugin --profile desktop add @tensuuai/dsh-tensuu-pet
 ```
 
-## Development
+安装完成后重启对应的 DSH 进程即可生效；也可以在 DSH 设置页的「插件管理」中直接搜索并安装 `@tensuuai/dsh-tensuu-pet`。
+
+### 兼容性说明
+
+- **跨平台桌面支持**：支持 Windows / Linux / macOS；桌面悬浮窗依赖 Electron 运行时，首次启动时会自动探测本地或按需拉取 Electron。
+- **无头环境自动降级**：在 Linux Headless（无 `DISPLAY` / `WAYLAND_DISPLAY`）等无图形环境下会自动跳过桌面窗口启动，不影响 DSH 主进程运行。
+- **多显示器与缩放**：支持多屏工作区边界与高 DPI 缩放，右键桌宠或系统托盘可切换尺寸（小/中/大）、是否自动弹卡、系统通知、点击音效与空闲随机动画。
+
+---
+
+## 项目结构
+
+```text
+├── src/
+│   ├── index.ts                 # Cordis 函数式插件入口（Config / apply / inject / name）
+│   ├── client/index.ts          # 零 DOM 无头客户端跳转桥（会话跳转与标题同步）
+│   ├── host/                    # 宿主逻辑：提问/审批并发桥、会话状态监控、HTTP/Bridge 路由、Electron 子进程托管
+│   └── shared/                  # 双端共享常量、Zod 配置模型、交互与通知纯类型
+├── runtime/electron-helper/     # 独立 Electron 透明置顶窗口、dsh-pet:// Range 协议、系统托盘与玻璃拟态卡片 UI
+├── assets/                      # 115 份透明 WebM 动画、通知图标、点击音效与插件 Logo
+├── locale/                      # DSH 市场中英文元数据（zh.json / en.json）
+├── docs/images/                 # README 展示用实机截图、角色三视图与核心预览 GIF（不打入 npm 包）
+├── scripts/prepack-check.mjs    # 发包前产物与 115 份 WebM 完整性校验
+└── cordis.patch.yml             # DSH 插件声明补丁
+```
+
+---
+
+## 本地开发与校验
 
 ```bash
 npm install
 npm run verify
 ```
 
-`npm run verify` runs build (`tsdown`), TypeScript typecheck, ESLint, Prettier check, `node:test` unit/contract tests, and prepack manifest validation.
+`npm run verify` 会依次执行构建（`tsdown` + `tsc -p tsconfig.types.json`）、TypeScript 类型检查（`tsc --noEmit`）、ESLint、Prettier 格式校验、`node:test` 单元测试与契约测试、以及 `prepack-check` 发包资产自检。
 
-## Sponsor
+---
 
-If this plugin helps your daily DSH workflow, you can support ongoing development via:
+## 赞助支持（Sponsor）
 
-- [GitHub Sponsors (TensuuAI)](https://github.com/sponsors/TensuuAI)
-- [Ko-fi (izoyo)](https://ko-fi.com/izoyo)
+如果这款工作桌宠对你的日常 DSH 工作流有帮助，欢迎通过以下渠道支持项目持续维护：
+
+- [GitHub Sponsors（TensuuAI）](https://github.com/sponsors/TensuuAI)
+- [Ko-fi（izoyo）](https://ko-fi.com/izoyo)
+
+---
+
+## 致谢与许可
+
+- **代码许可**：本项目代码采用 [MIT License](LICENSE) 开源。
+- **上游致谢与二次创作署名**：本项目基于开源项目 **[PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)** 衍生的工作流精简重构版，特此向原作者及社区贡献者致谢，并按上游二创约定保留原作者仓库链接（原版完整历史归档于本仓库 `dsh-pet` 分支）。
+- **角色形象出处与授权**：宠物形象为社区二创的 DeepSeek「大肥鱼」（鲸鱼娘），**非 DeepSeek 官方形象**；原型「溟月」出自 B 站 [@上善无形](https://space.bilibili.com/4456176)，DeepSeek 版（女仆鲸鱼娘）设计出自 B 站 [@ZipZipPipe](https://space.bilibili.com/4168597)。角色形象与动画素材遵循 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)**（署名 · 非商业 · 相同方式共享，详见[原声明](https://www.bilibili.com/opus/1247156596114456581)），**不可用于任何形式的商业化用途**。
