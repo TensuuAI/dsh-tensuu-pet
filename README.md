@@ -66,7 +66,8 @@
 
 - **模型提问桌面直答（`ask_user_question`）**：与 DSH 主界面并发监听 `user-questions/request`，支持单选、多选、自定义输入、多题批次、`plan-review` 方案详情与高风险确认；支持无 Web 在线时独立兜底、自动延长阻塞超时（`holdTimeout`），以及超时转入 `continued` 后的补答（`ctx.userQuestions.answer`）。默认采用**非打扰模式**（`autoExpandCard: false`：闪烁提醒环 + 红点角标，点击气泡或桌宠展开卡片）。
 - **工具权限桌面直批（`approval/request`）**：并发接管工具权限审批请求，Web 离线时自动由桌宠接力，在浮卡内一键「批准本次（`allowed-once`）」或「拒绝（`rejected`）」，状态气泡仅显示工具名与摘要，不泄露敏感参数。
-- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡；空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，支持点击回应、拖拽悬空与右键快捷配置菜单。
+- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡；没有工具在跑时，气泡显示当前会话待办，工具执行中改显示脱敏后的工具摘要，结束后再回到待办。工作状态动画会循环播放，偶发停在最后一帧或加载失败时会自动续播或重新同步。空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，也支持安静空闲（只播待机呼吸）。
+- **桌面存在感与可靠性**：同一会话只保留最新一条系统通知；非终态工作状态若长时间没有新事件会自动回收；同一台机器只显示一只桌宠。右键菜单和系统托盘可开关全屏隐藏、窗口置顶、安静空闲。
 - **多会话并发待办队列**：多个会话同时等待提问或审批时，在桌宠与气泡上展示待办总数红点，并在卡片顶部提供多会话标签切换，逐一处理清空。
 - **系统原生通知与一键跳回原会话**：提问、审批、任务完成、报错与截断均发送系统通知；通过极简无头客户端跳转桥（`lib/client.js`），点击卡片「跳转原会话 ↗」或通知即可唤起 DSH 并切回对应会话。
 
@@ -95,6 +96,31 @@
   <img src="docs/images/preview/drag-float.gif" width="132" alt="被鼠标拖拽悬空反馈" title="拖拽悬空反馈" />
 </p>
 
+**会话待办气泡与右键开关**
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-todo-bubble.png" width="280" alt="气泡显示当前会话待办" /><br />
+      <sub>没有工具在跑时，气泡显示当前待办「核对发布说明」</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-tool-summary.png" width="280" alt="工具执行中显示脱敏摘要" /><br />
+      <sub>工具执行中改为「读取 README.md」</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-todo-restored.png" width="280" alt="工具结束后恢复待办气泡" /><br />
+      <sub>工具结束后恢复显示当前待办</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-context-menu.png" width="280" alt="右键菜单中的安静空闲、置顶与全屏隐藏" /><br />
+      <sub>右键菜单可切换安静空闲、窗口置顶和全屏时隐藏</sub>
+    </td>
+  </tr>
+</table>
+
 **角色设定三视图**
 
 <p align="center">
@@ -122,6 +148,24 @@ dsh plugin --profile desktop add @tensuuai/dsh-tensuu-pet
 - **跨平台桌面支持**：支持 Windows / Linux / macOS；桌面悬浮窗依赖 Electron 运行时，首次启动时会自动探测本地或按需拉取 Electron。
 - **无头环境自动降级**：在 Linux Headless（无 `DISPLAY` / `WAYLAND_DISPLAY`）等无图形环境下会自动跳过桌面窗口启动，不影响 DSH 主进程运行。
 - **多显示器与缩放**：支持多屏工作区边界与高 DPI 缩放，右键桌宠或系统托盘可切换尺寸（小/中/大）、是否自动弹卡、系统通知、点击音效、空闲随机动画、安静空闲、窗口置顶，以及全屏时自动隐藏。
+
+### 配置项
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 是否启动桌面宠物 |
+| `sizePx` | `340` | 显示宽度，范围 180–640 |
+| `autoExpandCard` | `false` | 新提问或审批到达时是否自动展开卡片 |
+| `notificationsEnabled` | `true` | 是否发送系统通知；同一会话只保留最新一条 |
+| `idleRandomAnimations` | `true` | 空闲时是否随机轮播动作 |
+| `idleAnimationIntervalSec` | `18` | 空闲随机动作间隔秒数，范围 8–300 |
+| `idleQuietMode` | `false` | 开启后只播待机呼吸，不随机插播 |
+| `alwaysOnTop` | `true` | 是否始终置顶；关闭后普通窗口可以盖住桌宠 |
+| `hideOnFullscreen` | `true` | 前台窗口全屏时是否自动隐藏桌宠 |
+| `trayEnabled` | `true` | 是否显示系统托盘 |
+| `automationSilent` | `false` | 是否静默定时自动化回合 |
+
+全屏检测的平台边界：Windows 读取前台窗口矩形；Linux 依赖 `xdotool`，并且需要窗口管理器提供当前活动窗口。探测失败时保持显示。macOS 目前不做前台全屏检测，桌宠会保持显示。
 
 ---
 

@@ -66,7 +66,8 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 
 - **Direct Answer for Model Questions (`ask_user_question`)**: Intercepts `user-questions/request` in parallel with the DSH Web UI, supporting single-select, multi-select, custom free-text input, multi-question batches, `plan-review` details, and high-risk confirmations. Works even when DSH Web is offline (`NO_PROVIDER` fallback), extends blocking timeouts automatically (`holdTimeout`), and supports late answers for timed-out `continued` questions via `ctx.userQuestions.answer`. Defaults to non-intrusive mode (`autoExpandCard: false`: pulsing ring + badge count, click to expand).
 - **Direct Tool Permission Approval (`approval/request`)**: Races alongside the DSH Web UI (and takes over gracefully when Web returns `unavailable`), allowing one-click `allowed-once` or `rejected` decisions from the desktop card while keeping sensitive tool arguments out of the status bubble.
-- **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles, while preserving all **115 transparent VP9-Alpha WebM animations** for optional idle playback, click reactions, drag feedback, and context-menu controls.
+- **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. When no tool is running, the bubble shows the current session todo; while a tool is running it switches to a secret-safe tool summary, then returns to the todo. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
+- **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
 - **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions or approvals.
 - **Native OS Notifications & One-Click Session Jump**: Sends native notifications on questions, approvals, completion, errors, and truncation; pairs with a tiny zero-DOM client bridge (`lib/client.js`) so clicking "Jump to session" or a notification brings DSH forward and opens the originating session.
 
@@ -95,6 +96,31 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
   <img src="docs/images/preview/drag-float.gif" width="132" alt="drag float" title="drag float" />
 </p>
 
+**Session Todo Bubble & Context Menu**
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-todo-bubble.png" width="280" alt="Bubble showing the current session todo" /><br />
+      <sub>With no tool running, the bubble shows the current todo</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-tool-summary.png" width="280" alt="Bubble showing a secret-safe tool summary" /><br />
+      <sub>While a tool is running, the bubble switches to the tool summary</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-todo-restored.png" width="280" alt="Bubble restored to the current todo" /><br />
+      <sub>After the tool finishes, the bubble returns to the current todo</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-context-menu.png" width="280" alt="Context menu toggles for quiet idle, always-on-top, and hide-on-fullscreen" /><br />
+      <sub>The context menu can toggle quiet idle, always-on-top, and hide-on-fullscreen</sub>
+    </td>
+  </tr>
+</table>
+
 **Character Turnaround Sheet**
 
 <p align="center">
@@ -122,6 +148,24 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 - **Operating Systems**: Windows, Linux, and macOS. Automatically discovers or downloads Electron for the transparent desktop window on first run.
 - **Headless Environments**: Automatically detects Linux headless sessions (missing `DISPLAY` / `WAYLAND_DISPLAY`) and skips launching the desktop window without affecting the DSH host.
 - **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. Right-click the pet or tray icon to adjust size (small/medium/large), auto-expand card behavior, notifications, click sound, idle animations, quiet idle, always-on-top, and hide-on-fullscreen.
+
+### Configuration
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Whether to launch the desktop pet |
+| `sizePx` | `340` | Display width, from 180 to 640 |
+| `autoExpandCard` | `false` | Whether a new question or approval opens the card automatically |
+| `notificationsEnabled` | `true` | Whether to send system notifications; each session keeps only the latest one |
+| `idleRandomAnimations` | `true` | Whether idle time randomly plays animations |
+| `idleAnimationIntervalSec` | `18` | Idle animation interval in seconds, from 8 to 300 |
+| `idleQuietMode` | `false` | When enabled, idle playback only uses the breathing loop |
+| `alwaysOnTop` | `true` | Whether the pet stays above other windows |
+| `hideOnFullscreen` | `true` | Whether to hide the pet while the foreground window is fullscreen |
+| `trayEnabled` | `true` | Whether to show the system tray icon |
+| `automationSilent` | `false` | Whether scheduled automation turns stay silent |
+
+Fullscreen detection limits: Windows reads the foreground window rectangle. Linux needs `xdotool` and a window manager that exposes the active window; if detection fails, the pet stays visible. macOS does not currently detect foreground fullscreen, so the pet stays visible.
 
 ---
 
