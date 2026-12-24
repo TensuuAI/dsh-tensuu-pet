@@ -96,6 +96,20 @@ function titleOf(sessionTitle: string | null, fallback: string): string {
   return clipText(trimmed || fallback, MAX_NOTIFY_TITLE_CHARS);
 }
 
+/**
+ * 把会话 ID 压成短通知 tag。
+ *
+ * Windows 通知 tag 过长会被系统丢弃，因此不用原始 sessionId。
+ */
+export function sessionNotifyTag(sessionId: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < sessionId.length; i += 1) {
+    hash ^= sessionId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36).slice(0, 7);
+}
+
 /** 将宿主通知帧映射为桌面系统通知载荷。 */
 export function frameToNotification(frame: NotifyFrame): DesktopNotificationPayload {
   switch (frame.kind) {

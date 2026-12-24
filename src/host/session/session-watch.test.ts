@@ -143,4 +143,39 @@ describe('SessionWatch & ToolDetail', () => {
     });
     assert.deepEqual(h.settledCalls, [{ sessionId: 's-q', callId: 'call-1' }]);
   });
+
+  it('clears a stuck working state after the stale watchdog window', async () => {
+    let onSession: SessionListener | null = null;
+    const ctx = {
+      on: (event: string, listener: SessionListener) => {
+        if (event === 'session/event') onSession = listener;
+        return () => undefined;
+      },
+      effect: (fn: () => void | (() => void)) => fn() ?? (() => undefined),
+    } as unknown as HostContext;
+    const workStatus = new WorkStatusStore();
+    const queue = new InteractionQueue(() => undefined);
+    registerSessionWatch({
+      ctx,
+      workStatus,
+      queue,
+      questionsBridge: {
+        registerContinued: () => undefined,
+        settleContinued: () => undefined,
+      },
+      isAutomationSilent: () => false,
+      onWorkStatusChange: () => undefined,
+      onNotify: () => undefined,
+      staleMs: 30,
+      watchdogTickMs: 15,
+    });
+    const session: HostSessionLike = { header: { id: 'stuck', title: '卡住' } };
+    const emit = onSession as SessionListener | null;
+    if (!emit) throw new Error('session listener missing');
+    emit(session, { type: 'tool/call', seq: 1, data: { name: 'read', callId: 'c1' } });
+    emit(session, { type: 'tool/result', seq: 2, data: { callId: 'c1' } });
+    assert.equal(workStatus.snapshot().state, 'result');
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(workStatus.snapshot().state, null);
+  });
 });

@@ -16,6 +16,7 @@ export interface DesktopLauncherDeps {
   readonly logger: HostLogger;
   readonly handleRoute: (url: string, method: string, body?: string, signal?: AbortSignal) => Promise<RouteResult>;
   readonly packageRoot?: string;
+  readonly resolveHostOrigin?: () => string;
 }
 
 /** 负责管理桌面 Electron 桌宠子进程的整个生命周期。 */
@@ -23,6 +24,7 @@ export class DesktopPetLauncher {
   declare private readonly logger: HostLogger;
   declare private readonly handleRoute: DesktopLauncherDeps['handleRoute'];
   declare private readonly packageRoot: string;
+  declare private readonly resolveHostOrigin: () => string;
   declare private readonly restartPolicy: HelperRestartPolicy;
   declare private child: HelperChild | null;
   declare private restartTimer: NodeJS.Timeout | null;
@@ -52,6 +54,7 @@ export class DesktopPetLauncher {
     this.logger = deps.logger;
     this.handleRoute = deps.handleRoute;
     this.packageRoot = deps.packageRoot ?? PACKAGE_ROOT;
+    this.resolveHostOrigin = deps.resolveHostOrigin ?? (() => '');
     this.restartPolicy = new HelperRestartPolicy();
     this.child = null;
     this.restartTimer = null;
@@ -127,6 +130,7 @@ export class DesktopPetLauncher {
       helperDir,
       logger: this.logger,
       handleRoute: this.handleRoute,
+      hostOrigin: this.resolveHostOrigin(),
       onUnexpectedExit: (code, signal) => {
         if (generation !== this.generation) return;
         this.child = null;

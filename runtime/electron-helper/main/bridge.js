@@ -13,6 +13,8 @@ const { parseRange } = require('../platform/range.js');
 
 const BRIDGE_PREFIX = 'dsh-tensuu-pet-bridge:';
 const REQUEST_TIMEOUT_MS = 35_000;
+const DEGRADED_TIMEOUT_MS = 8_000;
+const HOST_ORIGIN = String(process.env.DSH_TENSUU_PET_HOST_ORIGIN || '').replace(/\/$/u, '');
 
 /**
  * 创建并启动本地回环回调服务器，返回 `request()` 与协议注册方法。
@@ -24,6 +26,8 @@ function createBridge({ token, onQuit }) {
   /** @type {Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>} */
   const pending = new Map();
   let server = null;
+  let degraded = false;
+  let callbackReachable = true;
 
   function emitLine(payload) {
     try {
@@ -33,13 +37,15 @@ function createBridge({ token, onQuit }) {
     }
   }
 
-  function request(method, url, body) {
+  function requestViaBridge(method, url, body) {
     const id = nextId++;
+    const timeoutMs = degraded ? DEGRADED_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
+        degraded = true;
         reject(new Error('bridge request timeout'));
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       timer.unref?.();
       pending.set(id, { resolve, reject, timer });
       emitLine({
@@ -50,6 +56,39 @@ function createBridge({ token, onQuit }) {
         ...(typeof body === 'string' && body.length > 0 ? { body } : {}),
       });
     });
+  }
+
+  async function requestDirect(method, url, body, rangeHeader) {
+    if (!HOST_ORIGIN) throw new Error('host origin unavailable');
+    const headers = {};
+    if (typeof body === 'string' && body.length > 0) headers['content-type'] = 'application/json';
+    if (rangeHeader) headers.range = rangeHeader;
+    const response = await fetch(`${HOST_ORIGIN}${url}`, {
+      method,
+      headers,
+      body: typeof body === 'string' && body.length > 0 ? body : undefined,
+    });
+    if (response.status === 401 || response.status === 403) {
+      const error = new Error(`direct host request rejected: ${response.status}`);
+      error.code = 'AUTH_REJECTED';
+      throw error;
+    }
+    return response;
+  }
+
+  async function request(method, url, body, rangeHeader) {
+    if (degraded || !callbackReachable) {
+      try {
+        return await requestDirect(method, url, body, rangeHeader);
+      } catch (error) {
+        if (error && error.code === 'AUTH_REJECTED') {
+          degraded = false;
+        } else if (!callbackReachable) {
+          throw error;
+        }
+      }
+    }
+    return requestViaBridge(method, url, body);
   }
 
   function start() {
@@ -93,6 +132,13 @@ function createBridge({ token, onQuit }) {
         const addr = server.address();
         const port = typeof addr === 'object' && addr ? addr.port : 0;
         emitLine({ type: 'ready', port });
+        probeCallbackPort(port).then((ok) => {
+          callbackReachable = ok;
+          if (!ok) {
+            degraded = true;
+            process.stderr.write(`[tensuu-pet] bridge callback port 127.0.0.1:${port} is unreachable\n`);
+          }
+        });
         resolve(port);
       });
     });
@@ -144,7 +190,8 @@ function createBridge({ token, onQuit }) {
         const routeUrl = `${urlObj.pathname}${urlObj.search}`;
         const method = req.method || 'GET';
         const body = method === 'POST' || method === 'PUT' || method === 'PATCH' ? await req.text() : undefined;
-        const result = await request(method, routeUrl, body);
+        const result = await request(method, routeUrl, body, req.headers.get('range'));
+        if (typeof Response !== 'undefined' && result instanceof Response) return result;
         if (result.file) {
           return buildFileResponse(
             result.file,
@@ -165,6 +212,35 @@ function createBridge({ token, onQuit }) {
           headers: { 'content-type': 'application/json; charset=utf-8' },
         });
       }
+    });
+  }
+
+  function probeCallbackPort(port) {
+    return new Promise((resolve) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/respond',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': '2',
+            'x-pet-token': token,
+          },
+          timeout: 1500,
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode === 200);
+        },
+      );
+      req.on('error', () => resolve(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(false);
+      });
+      req.end('{}');
     });
   }
 

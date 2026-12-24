@@ -10,7 +10,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { BrowserWindow, Notification, app, ipcMain, nativeImage, protocol, screen } = require('electron');
 const { createBridge } = require('./main/bridge.js');
+const { sessionNotifyTag } = require('./main/notify-tag.js');
 const { createTray } = require('./main/tray.js');
+const { createSingleInstance } = require('./platform/single-instance.js');
 const { dshHomeDir, resolveUserDataDir } = require('./main/user-data.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./platform/host-liveness.js');
 const { POINTER_POLL_MS } = require('./platform/pointer-target.js');
@@ -69,6 +71,10 @@ let pointerTimer = null;
 let hostTimer = null;
 let taskbarTimer = null;
 let shuttingDown = false;
+let instanceLock = null;
+let standbyTimer = null;
+/** @type {Map<string, Electron.Notification>} */
+const sessionNotifications = new Map();
 
 function shutdown() {
   if (shuttingDown) return;
@@ -76,6 +82,8 @@ function shutdown() {
   if (pointerTimer) clearInterval(pointerTimer);
   if (hostTimer) clearInterval(hostTimer);
   if (taskbarTimer) clearInterval(taskbarTimer);
+  if (standbyTimer) clearInterval(standbyTimer);
+  instanceLock?.release();
   trayCtrl?.destroy();
   bridge.close();
   if (mainWin && !mainWin.isDestroyed()) mainWin.destroy();
@@ -280,11 +288,23 @@ function registerIpc() {
     if (!Notification.isSupported()) return;
     const title = String(payload?.title || '天枢桌宠').slice(0, 120);
     const body = String(payload?.body || '').slice(0, 240);
+    const sessionId = typeof payload?.sessionId === 'string' && payload.sessionId ? payload.sessionId : '';
+    if (sessionId) {
+      const previous = sessionNotifications.get(sessionId);
+      if (previous) {
+        try {
+          previous.close();
+        } catch {
+          /* 旧通知可能已被系统回收 */
+        }
+      }
+    }
     const notification = new Notification({
       title,
       body,
       icon: resolveNotificationIcon(payload?.icon || payload?.kind),
       silent: false,
+      ...(sessionId ? { tag: sessionNotifyTag(sessionId) } : {}),
     });
     notification.on('click', () => {
       if (mainWin && !mainWin.isDestroyed()) {
@@ -296,6 +316,12 @@ function registerIpc() {
         });
       }
     });
+    notification.on('close', () => {
+      if (sessionId && sessionNotifications.get(sessionId) === notification) {
+        sessionNotifications.delete(sessionId);
+      }
+    });
+    if (sessionId) sessionNotifications.set(sessionId, notification);
     notification.show();
   });
 }
@@ -312,7 +338,7 @@ async function syncConfigFromHost() {
   }
 }
 
-app.whenReady().then(async () => {
+async function bootDesktopPet() {
   bridge.registerProtocol(protocol);
   await bridge.start();
   registerIpc();
@@ -350,13 +376,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  if (HOST_PID > 0) {
-    hostTimer = setInterval(() => {
-      if (hostIsGone(HOST_PID)) shutdown();
-    }, HOST_POLL_MS);
-    hostTimer.unref?.();
-  }
-
   if (
     shouldRunTaskbarWatchdog(
       process.platform,
@@ -367,6 +386,32 @@ app.whenReady().then(async () => {
       if (mainWin && !mainWin.isDestroyed()) mainWin.setSkipTaskbar(true);
     }, TASKBAR_WATCHDOG_TICK_MS);
     taskbarTimer.unref?.();
+  }
+}
+
+app.whenReady().then(async () => {
+  instanceLock = createSingleInstance({ lockDir: app.getPath('userData') });
+  if (instanceLock.tryAcquire() !== 'primary') {
+    standbyTimer = setInterval(() => {
+      if (shuttingDown || !instanceLock) return;
+      if (instanceLock.tryAcquire() === 'primary') {
+        clearInterval(standbyTimer);
+        standbyTimer = null;
+        instanceLock.startHeartbeat();
+        void bootDesktopPet();
+      }
+    }, 3_000);
+    standbyTimer.unref?.();
+  } else {
+    instanceLock.startHeartbeat();
+    await bootDesktopPet();
+  }
+
+  if (HOST_PID > 0 && !hostTimer) {
+    hostTimer = setInterval(() => {
+      if (hostIsGone(HOST_PID)) shutdown();
+    }, HOST_POLL_MS);
+    hostTimer.unref?.();
   }
 });
 

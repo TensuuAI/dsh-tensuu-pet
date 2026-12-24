@@ -22,6 +22,7 @@ export interface HelperChildOptions {
   readonly logger: HostLogger;
   readonly handleRoute: (url: string, method: string, body?: string, signal?: AbortSignal) => Promise<RouteResult>;
   readonly onUnexpectedExit: (code: number | null, signal: NodeJS.Signals | null) => void;
+  readonly hostOrigin?: string;
 }
 
 interface BridgeReadyMessage {
@@ -72,6 +73,7 @@ export class HelperChild {
       ...process.env,
       DSH_TENSUU_PET_BRIDGE_TOKEN: this.token,
       DSH_TENSUU_PET_HOST_PID: String(process.pid),
+      ...(options.hostOrigin ? { DSH_TENSUU_PET_HOST_ORIGIN: options.hostOrigin } : {}),
     };
     // 必须移除 ELECTRON_RUN_AS_NODE，否则 Electron 会退化成普通 Node 进程而无法创建窗口
     delete env.ELECTRON_RUN_AS_NODE;
@@ -197,7 +199,7 @@ export class HelperChild {
     }
   }
 
-  private postResponse(id: number, result: RouteResult): void {
+  private postResponse(id: number, result: RouteResult, attempt = 0): void {
     if (this.port === null) return;
     const payload = JSON.stringify({
       id,
@@ -206,9 +208,10 @@ export class HelperChild {
       ...(result.file ? { file: result.file } : { body: result.body ?? '' }),
     });
     const bodyBuffer = Buffer.from(payload, 'utf8');
+    const port = this.port;
     const req = http.request({
       host: '127.0.0.1',
-      port: this.port,
+      port,
       path: '/respond',
       method: 'POST',
       headers: {
@@ -218,10 +221,20 @@ export class HelperChild {
       },
       timeout: 5000,
     });
-    req.on('error', () => {
-      /* helper 退出瞬间可忽略 */
+    const retryOrWarn = (reason: string) => {
+      if (attempt === 0 && !this.stopping) {
+        this.postResponse(id, result, 1);
+        return;
+      }
+      this.logger.warn?.(
+        `[tensuu-pet] bridge callback to 127.0.0.1:${port}/respond failed (${reason}); helper may fall back to direct host requests`,
+      );
+    };
+    req.on('error', (error) => retryOrWarn(error.message));
+    req.on('timeout', () => {
+      req.destroy();
+      retryOrWarn('timeout');
     });
-    req.on('timeout', () => req.destroy());
     req.end(bodyBuffer);
   }
 }

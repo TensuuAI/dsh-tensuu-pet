@@ -31,6 +31,12 @@ export const STATE_POLL_MAX_WAIT_MS = 10_000;
 /** 终态工作状态（完成/出错）在气泡中的停留时长（毫秒）。 */
 export const TERMINAL_STATUS_TTL_MS = 8_000;
 
+/** 非终态工作状态在无新事件且无在途工具时的回收时限（毫秒）。 */
+export const WORK_STATUS_STALE_MS = 5 * 60 * 1000;
+
+/** 工作状态看门狗巡检间隔（毫秒）。 */
+export const WORK_STATUS_WATCHDOG_TICK_MS = 30_000;
+
 /** 通知图标文件名（不含扩展名，对应 assets/pic/<name>.png）。 */
 export const NOTIFY_ICONS = {
   done: 'notify-done',

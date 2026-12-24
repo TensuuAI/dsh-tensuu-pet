@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions';
-import { TERMINAL_STATUS_TTL_MS } from '../../shared/constants.ts';
+import { TERMINAL_STATUS_TTL_MS, WORK_STATUS_STALE_MS, WORK_STATUS_WATCHDOG_TICK_MS } from '../../shared/constants.ts';
 import type { NotifyFrame } from '../../shared/notify.ts';
 import type { WorkStatusState } from '../../shared/work-status.ts';
 import type { HostContext, HostSessionLike } from '../context.ts';
@@ -38,6 +38,8 @@ export interface SessionWatchDeps {
   readonly onNotify: (frame: NotifyFrame) => void;
   readonly completionSettleMs?: number;
   readonly terminalTtlMs?: number;
+  readonly staleMs?: number;
+  readonly watchdogTickMs?: number;
 }
 
 /** 根据 `turn/end` 的 `reason.kind` 映射终态档位；aborted / blocked 返回 null（回空闲）。 */
@@ -64,6 +66,8 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
   const { ctx, workStatus, queue, questionsBridge, isAutomationSilent, onWorkStatusChange, onNotify } = deps;
   const settleMs = deps.completionSettleMs ?? COMPLETION_SETTLE_MS;
   const terminalTtlMs = deps.terminalTtlMs ?? TERMINAL_STATUS_TTL_MS;
+  const staleMs = deps.staleMs ?? WORK_STATUS_STALE_MS;
+  const watchdogTickMs = deps.watchdogTickMs ?? WORK_STATUS_WATCHDOG_TICK_MS;
 
   const silentSessions = new Set<string>();
   const awaitingFirstMessage = new Set<string>();
@@ -118,6 +122,7 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
       queue.updateSessionTitle(sessionId, title);
       workStatus.setSessionTitle(sessionId, title);
     }
+    workStatus.touch(sessionId);
 
     if (type === 'user/message') {
       const source = (event.data as { source?: { kind?: unknown; callId?: unknown } } | undefined)?.source;
@@ -303,6 +308,15 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
 
   ctx.effect(() => {
     const offSession = ctx.on('session/event', handleSessionEvent);
+    const watchdog = setInterval(() => {
+      const pendingSessions = new Set(queue.list().map((item) => item.sessionId));
+      const expired = workStatus.expireStale(Date.now(), staleMs, (sessionId) => {
+        if (pendingSessions.has(sessionId)) return true;
+        return (inFlightTools.get(sessionId)?.size ?? 0) > 0;
+      });
+      if (expired.length > 0) onWorkStatusChange();
+    }, watchdogTickMs);
+    watchdog.unref?.();
     const offError = ctx.on('agent/error', (payload) => {
       const err = payload?.error;
       const message = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err ?? '未知错误');
@@ -317,6 +331,7 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     return () => {
       offSession();
       offError();
+      clearInterval(watchdog);
       for (const timer of settleTimers.values()) clearTimeout(timer);
       settleTimers.clear();
       for (const timer of terminalTimers.values()) clearTimeout(timer);

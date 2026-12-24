@@ -287,7 +287,17 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
   }
 
   // 启动并托管独立的 Electron 桌面宠物子进程
-  launcher = new DesktopPetLauncher({ logger, handleRoute, packageRoot: PACKAGE_ROOT });
+  launcher = new DesktopPetLauncher({
+    logger,
+    handleRoute,
+    packageRoot: PACKAGE_ROOT,
+    resolveHostOrigin: () => {
+      const server = ctx.webServer ?? (ctx.get?.('webServer') as HostContext['webServer']);
+      if (server?.getOrigin) return server.getOrigin();
+      if (typeof server?.port === 'number' && server.port > 0) return `http://127.0.0.1:${server.port}`;
+      return '';
+    },
+  });
   ctx.effect(() => {
     if (configStore.get().enabled) {
       launcher?.start();

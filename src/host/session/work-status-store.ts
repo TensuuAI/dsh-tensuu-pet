@@ -11,6 +11,8 @@ export interface SessionWorkEntry {
   readonly state: WorkStatusState;
   readonly seq: number;
   readonly task: string | null;
+  /** 该会话最近一次工作状态写入时间（毫秒）。 */
+  readonly updatedAtMs: number;
 }
 
 /** 从全部活跃会话条目中选出展示优先级最高（同档按 seq 更大）的一条。 */
@@ -60,6 +62,7 @@ export class WorkStatusStore {
       state,
       seq,
       task: prev?.task ?? null,
+      updatedAtMs: this.nowMs(),
     });
     this.recompute();
     return true;
@@ -69,9 +72,34 @@ export class WorkStatusStore {
   setTask(sessionId: string, task: string | null): boolean {
     const prev = this.sessions.get(sessionId);
     if (!prev || prev.task === task) return false;
-    this.sessions.set(sessionId, { ...prev, task });
+    this.sessions.set(sessionId, { ...prev, task, updatedAtMs: this.nowMs() });
     this.recompute();
     return true;
+  }
+
+  /** 刷新会话条目的活动时间，避免长回合被看门狗误回收。 */
+  touch(sessionId: string): boolean {
+    const prev = this.sessions.get(sessionId);
+    if (!prev) return false;
+    this.sessions.set(sessionId, { ...prev, updatedAtMs: this.nowMs() });
+    return true;
+  }
+
+  /**
+   * 回收超过时限且未被保护的会话条目。
+   *
+   * @returns 被清除的会话 ID 列表。
+   */
+  expireStale(nowMs: number, staleMs: number, keepSession: (sessionId: string) => boolean): string[] {
+    const expired: string[] = [];
+    for (const entry of this.sessions.values()) {
+      if (keepSession(entry.sessionId)) continue;
+      if (nowMs - entry.updatedAtMs < staleMs) continue;
+      expired.push(entry.sessionId);
+    }
+    for (const sessionId of expired) this.sessions.delete(sessionId);
+    if (expired.length > 0) this.recompute();
+    return expired;
   }
 
   /** 同步刷新已有条目的会话标题。 */
