@@ -14,7 +14,17 @@ interface ClientSessionRecord {
   readonly header?: { readonly id?: string; readonly title?: string };
 }
 
+interface ReactApi {
+  createElement(name: string, props: object | null, ...children: unknown[]): unknown;
+  useState<T>(value: T): [T, (value: T) => void];
+  useEffect(effect: () => () => void, deps: unknown[]): void;
+}
+
 interface ClientContext {
+  slots: {
+    inject(name: string, init: () => () => void): () => void;
+    register(options: object, render: () => unknown): () => void;
+  };
   effect(callback: () => void | (() => void), label?: string): () => void;
   get(service: 'uiWorkspace'): { openSession?: (sessionId: string) => void } | undefined;
   get(service: 'sessions'): { list?: () => ClientSessionRecord[]; sessions?: ClientSessionRecord[] } | undefined;
@@ -34,7 +44,10 @@ interface StatePollPayload {
 declare global {
   interface Window {
     __ModuleLoader__?: {
-      load(entry: { id: string; factory: () => { apply: (ctx: ClientContext) => void } }): void;
+      load(entry: {
+        id: string;
+        factory: (require: (name: string) => ReactApi) => { inject: string[]; apply: (ctx: ClientContext) => void };
+      }): void;
     };
   }
 }
@@ -123,5 +136,75 @@ function applyClient(ctx: ClientContext): void {
 
 window.__ModuleLoader__?.load({
   id: PACKAGE_ID,
-  factory: () => ({ apply: applyClient }),
+  factory: (require) => ({
+    inject: ['slots'],
+    apply(ctx) {
+      applyClient(ctx);
+      const React = require('react');
+      const h = React.createElement;
+      ctx.effect(() =>
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.section',
+              id: 'dsh-tensuu-pet',
+              label: () => '天枢桌宠',
+              order: 81,
+            },
+            function PetSettings() {
+              const [status, setStatus] = React.useState('正在连接');
+              const [busy, setBusy] = React.useState(false);
+              async function update(action?: string) {
+                if (action) setBusy(true);
+                try {
+                  const response = await fetch(
+                    `${ROUTE_PREFIX}/desktop`,
+                    action
+                      ? {
+                          method: 'POST',
+                          headers: { 'x-pet-control': '1' },
+                          body: action,
+                        }
+                      : { cache: 'no-store' },
+                  );
+                  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                  setStatus((await response.json()).status);
+                } catch (error) {
+                  setStatus(`连接失败：${String(error)}`);
+                } finally {
+                  if (action) setBusy(false);
+                }
+              }
+              React.useEffect(() => {
+                void update();
+                const timer = setInterval(() => void update(), 3000);
+                return () => clearInterval(timer);
+              }, []);
+              const button = (label: string, action: string) =>
+                h(
+                  'button',
+                  {
+                    disabled: busy || status === '已停用',
+                    onClick: () => void update(action),
+                  },
+                  label,
+                );
+              return h(
+                'section',
+                null,
+                h('p', { role: 'status' }, `运行状态：${status}`),
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: 12 } },
+                  button('显示桌宠', 'show'),
+                  button('重置位置', 'reset'),
+                  button(/失败|退出/.test(status) ? '重试启动' : '重启桌宠', 'restart'),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    },
+  }),
 });

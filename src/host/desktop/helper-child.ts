@@ -41,6 +41,17 @@ type BridgeMessage = BridgeReadyMessage | BridgeRequestMessage;
 
 /** 封装单个 Electron 桌宠子进程的运行状态与通信桥。 */
 export class HelperChild {
+  private visible = false;
+  loaded = false;
+
+  show(action: 'show' | 'reset'): void {
+    this.child.stdin?.write(action + '\n');
+  }
+  private deadline: NodeJS.Timeout | undefined;
+
+  isVisible(): boolean {
+    return this.visible && this.isAlive();
+  }
   declare private readonly child: ChildProcess;
   declare private readonly token: string;
   declare private readonly logger: HostLogger;
@@ -67,11 +78,25 @@ export class HelperChild {
 
     this.child = spawn(options.electronBin, [join(options.helperDir, 'main.js')], {
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: false,
     });
 
+    this.child.stdin?.on('error', (error) => this.logger.warn?.(error.message));
     this.attachStreams(options.onUnexpectedExit);
+    this.armTimeout(15000, '通信握手', options.onUnexpectedExit);
+  }
+
+  private armTimeout(ms: number, stage: string, onExit: HelperChildOptions['onUnexpectedExit']): void {
+    clearTimeout(this.deadline);
+    this.deadline = setTimeout(() => {
+      if (!this.isAlive()) return;
+      this.logger.warn?.(`[tensuu-pet] ${stage}超时`);
+      void this.stop()
+        .then(() => onExit(null, null))
+        .catch((error: unknown) => this.logger.warn?.(String(error)));
+    }, ms);
+    this.deadline.unref();
   }
 
   /** 判断子进程是否仍在存活。 */
@@ -83,6 +108,7 @@ export class HelperChild {
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
+    clearTimeout(this.deadline);
     for (const controller of this.inFlight) controller.abort();
     this.inFlight.clear();
     await gracefulQuitHelper({
@@ -96,6 +122,19 @@ export class HelperChild {
     if (this.child.stdout) {
       const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
       rl.on('line', (line) => {
+        if (this.stopping) return;
+        if (line.startsWith('TENSUU_WINDOW:')) {
+          try {
+            const state = JSON.parse(line.slice('TENSUU_WINDOW:'.length));
+            this.loaded = state.loaded === true;
+            this.visible = state.visible === true && this.loaded;
+            if (this.visible && this.port !== null) clearTimeout(this.deadline);
+            this.logger.info?.(`[tensuu-pet] ${line}`);
+          } catch {
+            this.logger.warn?.('[tensuu-pet] 窗口状态消息无效');
+          }
+          return;
+        }
         if (!line.startsWith(BRIDGE_PREFIX)) return;
         const payload = line.slice(BRIDGE_PREFIX.length);
         let msg: BridgeMessage;
@@ -106,6 +145,8 @@ export class HelperChild {
         }
         if (msg.type === 'ready' && typeof msg.port === 'number' && Number.isFinite(msg.port)) {
           this.port = msg.port;
+          clearTimeout(this.deadline);
+          if (!this.visible) this.armTimeout(30000, '窗口显示', onUnexpectedExit);
           this.logger.debug?.(`[tensuu-pet] electron helper bridge ready on 127.0.0.1:${msg.port}`);
           return;
         }
@@ -122,7 +163,8 @@ export class HelperChild {
       });
     }
 
-    this.child.once('exit', (code, signal) => {
+    this.child.once('close', (code, signal) => {
+      clearTimeout(this.deadline);
       for (const controller of this.inFlight) controller.abort();
       this.inFlight.clear();
       if (!this.stopping) {

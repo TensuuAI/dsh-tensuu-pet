@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { HostLogger } from '../context.ts';
 import { helperRuntimeDir, PACKAGE_ROOT } from '../paths.ts';
 import type { RouteResult } from '../routes/router.ts';
-import { resolveElectronBinary } from './electron.ts';
+import { ensureElectron } from './electron-download.ts';
 import { HelperChild } from './helper-child.ts';
 import { HelperRestartPolicy } from './helper-restart.ts';
 
@@ -26,6 +26,26 @@ export class DesktopPetLauncher {
   declare private readonly restartPolicy: HelperRestartPolicy;
   declare private child: HelperChild | null;
   declare private restartTimer: NodeJS.Timeout | null;
+  private generation = 0;
+  private failure = '';
+
+  status() {
+    if (!this.enabled) return '已停用';
+    if (this.failure) return this.failure;
+    if (this.isRunning()) return '运行中';
+    if (this.child?.loaded) return '已隐藏';
+    return this.child ? '窗口启动中' : '正在准备 Electron';
+  }
+
+  async control(action: string): Promise<void> {
+    if (!this.enabled) return;
+    if (action === 'show' || action === 'reset') this.child?.show(action);
+    if (action !== 'restart') return;
+    const stopped = this.stop();
+    const generation = this.generation;
+    await stopped;
+    if (this.generation === generation) this.start();
+  }
   declare private enabled: boolean;
 
   constructor(deps: DesktopLauncherDeps) {
@@ -60,6 +80,7 @@ export class DesktopPetLauncher {
 
   /** 优雅停止桌宠子进程与待执行的重启定时器。 */
   async stop(): Promise<void> {
+    this.generation++;
     this.enabled = false;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
@@ -72,30 +93,46 @@ export class DesktopPetLauncher {
 
   /** 判断当前是否有活跃的桌宠子进程。 */
   isRunning(): boolean {
-    return this.child?.isAlive() === true;
+    return this.child?.isVisible() === true;
   }
 
   private spawnIfNeeded(): void {
     if (!this.enabled || this.child?.isAlive()) return;
-    const electronBin = resolveElectronBinary(this.packageRoot);
-    if (!electronBin) {
-      this.logger.info?.('[tensuu-pet] Electron binary not found; running in headless host mode');
+    this.failure = '';
+    if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+      this.failure = '没有可用的图形显示环境';
       return;
     }
+    const generation = ++this.generation;
+    void ensureElectron()
+      .then((binary) => {
+        if (generation === this.generation && this.enabled && !this.child) this.launch(binary);
+      })
+      .catch((error: unknown) => {
+        if (generation !== this.generation) return;
+        this.failure = `启动失败：${String(error)}`;
+        this.logger.warn?.(`[tensuu-pet] ${this.failure}`);
+      });
+  }
+
+  private launch(electronBin: string): void {
     const helperDir = helperRuntimeDir(this.packageRoot);
     if (!existsSync(join(helperDir, 'main.js'))) {
-      this.logger.warn?.(`[tensuu-pet] Electron helper entrypoint missing at ${helperDir}`);
-      return;
+      throw new Error(`缺少桌宠入口：${helperDir}`);
     }
     this.logger.info?.('[tensuu-pet] starting Electron desktop pet helper');
+    const generation = this.generation;
     this.child = new HelperChild({
       electronBin,
       helperDir,
       logger: this.logger,
       handleRoute: this.handleRoute,
       onUnexpectedExit: (code, signal) => {
+        if (generation !== this.generation) return;
         this.child = null;
         if (!this.enabled) return;
+        this.failure = `桌宠已退出：${signal ?? code ?? '等待窗口超时'}`;
+        if (code === 0) return;
         const delayMs = this.restartPolicy.recordCrash();
         if (delayMs === null) {
           this.logger.warn?.(

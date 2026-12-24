@@ -243,6 +243,19 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
             const method = req.method ?? 'GET';
             const body =
               method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readRequestBody(req) : undefined;
+            if (req.url === `${ROUTE_PREFIX}/desktop` && launcher && (method === 'GET' || method === 'POST')) {
+              if (method === 'POST') {
+                if (req.headers['x-pet-control'] !== '1' || !body || !['show', 'reset', 'restart'].includes(body)) {
+                  res.writeHead(400);
+                  res.end();
+                  return;
+                }
+                await launcher.control(body);
+              }
+              res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+              res.end(JSON.stringify({ status: launcher.status() }));
+              return;
+            }
             const result = await handleRoute(req.url ?? ROUTE_PREFIX, method, body, controller.signal);
             if (res.writableEnded) return;
             if (result.file) {

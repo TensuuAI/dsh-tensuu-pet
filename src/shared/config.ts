@@ -51,8 +51,11 @@ export const petConfigSchema = z
 /** 只读成品配置。 */
 export type PetConfig = Readonly<z.infer<typeof petConfigSchema>>;
 
-/** 部分更新补丁 schema（至少提供一个合法字段，拒绝未知字段）。 */
-export const petConfigPatchSchema = petConfigSchema.partial().strict();
+// Zod 4 的 partial() 仍会填入默认值，补丁只应包含提交的字段。
+const patchFields = Object.fromEntries(
+  Object.entries(petConfigSchema.shape).map(([key, field]) => [key, field.removeDefault()]),
+) as { [K in keyof PetConfig]: ReturnType<(typeof petConfigSchema.shape)[K]['removeDefault']> };
+export const petConfigPatchSchema = z.strictObject(patchFields).partial();
 
 /** 配置补丁类型。 */
 export type PetConfigPatch = z.infer<typeof petConfigPatchSchema>;

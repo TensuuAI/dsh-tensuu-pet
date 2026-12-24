@@ -181,7 +181,55 @@ function createWindow() {
   mainWin.setIgnoreMouseEvents(true, { forward: true });
   isIgnoringMouse = true;
 
-  void mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  const win = mainWin;
+  require('node:readline')
+    .createInterface({ input: process.stdin })
+    .on('line', (action) => {
+      if (win.isDestroyed() || !['show', 'reset'].includes(action)) return;
+      if (action === 'reset') {
+        const a = screen.getPrimaryDisplay().workArea;
+        win.setPosition(
+          a.x + Math.max(0, a.width - WINDOW_WIDTH - 20),
+          a.y + Math.max(0, a.height - WINDOW_HEIGHT - 12),
+        );
+      }
+      if (win.isMinimized()) win.restore();
+      win.showInactive();
+      reportWindow();
+    });
+  let loaded = false;
+  let previous;
+  function reportWindow() {
+    if (shuttingDown || win.isDestroyed()) return;
+    const b = win.getBounds();
+    const visible =
+      loaded &&
+      win.isVisible() &&
+      !win.isMinimized() &&
+      screen
+        .getAllDisplays()
+        .some(
+          ({ workArea: a }) =>
+            b.x < a.x + a.width && b.y < a.y + a.height && b.x + b.width > a.x && b.y + b.height > a.y,
+        );
+    if (previous === visible) return;
+    previous = visible;
+    process.stdout.write(`TENSUU_WINDOW:${JSON.stringify({ visible, loaded, bounds: b })}\n`);
+  }
+  for (const event of ['show', 'hide', 'move', 'restore', 'minimize']) win.on(event, reportWindow);
+  screen.on('display-removed', reportWindow);
+  screen.on('display-metrics-changed', reportWindow);
+  win.webContents.on('did-finish-load', () => {
+    loaded = true;
+    reportWindow();
+  });
+  win.webContents.on('render-process-gone', () => {
+    if (!shuttingDown) app.exit(1);
+  });
+  void win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch((error) => {
+    console.error('桌宠窗口加载失败', error.message);
+    if (!shuttingDown) app.exit(1);
+  });
 }
 
 function resolveNotificationIcon(iconNameOrKind) {

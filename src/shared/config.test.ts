@@ -11,6 +11,22 @@ describe('PetConfig', () => {
     assert.equal(defaults.idleRandomAnimations, true);
   });
 
+  it('preserves unrelated settings when toggling cards and notifications independently', () => {
+    const base = { ...defaultPetConfig(), sizePx: 440, clickSoundEnabled: false };
+    for (const autoExpandCard of [true, false]) {
+      for (const notificationsEnabled of [true, false]) {
+        const expected = { ...base, autoExpandCard, notificationsEnabled };
+        const cards = applyPetConfigPatch({ ...expected, autoExpandCard: !autoExpandCard }, { autoExpandCard });
+        const alerts = applyPetConfigPatch(
+          { ...expected, notificationsEnabled: !notificationsEnabled },
+          { notificationsEnabled },
+        );
+        assert.deepEqual(cards, { ok: true, config: expected });
+        assert.deepEqual(alerts, { ok: true, config: expected });
+      }
+    }
+  });
+
   it('rejects invalid config values with structured error code', () => {
     const bad = parsePetConfig({ sizePx: 9999 });
     assert.equal(bad.ok, false);

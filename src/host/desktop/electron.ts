@@ -1,29 +1,31 @@
-/**
- * 探测可用于启动桌宠子进程的 Electron 可执行文件路径。
- * @module @tensuuai/dsh-tensuu-pet/host/desktop/electron
- */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
-/** 查找可用的 Electron 二进制路径；无法找到时返回 null（例如无头 CLI / CI 环境）。 */
-export function resolveElectronBinary(packageRoot?: string): string | null {
-  const fromEnv = process.env.DSH_TENSUU_PET_ELECTRON?.trim();
-  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+export function electronLandingDir(): string {
+  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+  if (!isAbsolute(home)) throw new Error('DSH_HOME 必须为绝对路径');
+  return join(home, 'electron');
+}
 
-  // DSH Desktop 本身运行在 Electron 主进程中，可直接复用其可执行文件（需清除 ELECTRON_RUN_AS_NODE）
-  if (typeof process.versions.electron === 'string' && process.versions.electron.length > 0) {
-    return process.execPath;
-  }
+export function electronExecutable(directory: string): string {
+  if (process.platform === 'darwin') return join(directory, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+  return join(directory, process.platform === 'win32' ? 'electron.exe' : 'electron');
+}
 
-  // 回退查找环境变量或包目录下的独立 electron 可执行文件
-  const binName = process.platform === 'win32' ? 'electron.cmd' : 'electron';
-  const candidates: string[] = [];
-  if (packageRoot) {
-    candidates.push(join(packageRoot, 'node_modules', '.bin', binName));
-    candidates.push(join(packageRoot, 'runtime', 'electron-helper', 'node_modules', '.bin', binName));
+export function isElectronFile(path: string): boolean {
+  const file = statSync(path, { throwIfNoEntry: false });
+  return Boolean(file?.isFile() && file.size > 0);
+}
+
+export function resolveElectronBinary(_packageRoot?: string): string | null {
+  const explicit = process.env.DSH_TENSUU_PET_ELECTRON?.trim() || process.env.DSH_PET_ELECTRON_PATH?.trim();
+  if (explicit) {
+    if (!isAbsolute(explicit) || !isElectronFile(explicit)) {
+      throw new Error(`指定的 Electron 可执行文件无效：${explicit}`);
+    }
+    return explicit;
   }
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
+  const binary = electronExecutable(electronLandingDir());
+  return isElectronFile(binary) ? binary : null;
 }
