@@ -13,12 +13,27 @@
   ],
   "license": "MIT",
   "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
     "access": "public"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/TensuuAI/dsh-tensuu-pet.git"
+    "url": "git+https://github.com/TensuuAI/dsh-tensuu-pet.git"
   },
+  "homepage": "https://github.com/TensuuAI/dsh-tensuu-pet#readme",
+  "bugs": {
+    "url": "https://github.com/TensuuAI/dsh-tensuu-pet/issues"
+  },
+  "funding": [
+    {
+      "type": "github",
+      "url": "https://github.com/sponsors/TensuuAI"
+    },
+    {
+      "type": "ko-fi",
+      "url": "https://ko-fi.com/izoyo"
+    }
+  ],
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -78,6 +93,7 @@
     "lint": "eslint src scripts runtime/electron-helper",
     "format": "prettier --write \"src/**/*.ts\" \"scripts/**/*.mjs\" \"runtime/electron-helper/**/*.{js,css,html}\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"scripts/**/*.mjs\" \"runtime/electron-helper/**/*.{js,css,html}\"",
+    "prepack": "npm run build && npm run prepack-check",
     "prepack-check": "node scripts/prepack-check.mjs",
     "verify": "npm run build && npm run typecheck && npm run lint && npm run format:check && npm test && npm run prepack-check"
   },
