@@ -137,6 +137,8 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
       }
       if (awaitingFirstMessage.delete(sessionId)) {
         workStatus.setState(sessionId, 'thinking', Number(event.seq ?? 0), title);
+        const todo = lastTodoBySession.get(sessionId);
+        if (todo) workStatus.setTask(sessionId, todo);
         onWorkStatusChange();
       }
       return;
@@ -169,7 +171,10 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     if (type === 'todo/write') {
       const task = currentTodoTask(event);
       lastTodoBySession.set(sessionId, task);
-      if ((inFlightTools.get(sessionId)?.size ?? 0) === 0 && workStatus.has(sessionId)) {
+      if ((inFlightTools.get(sessionId)?.size ?? 0) === 0) {
+        if (!workStatus.has(sessionId)) {
+          workStatus.setState(sessionId, 'thinking', seq, title);
+        }
         workStatus.setTask(sessionId, task);
         onWorkStatusChange();
       }

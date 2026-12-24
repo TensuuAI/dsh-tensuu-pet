@@ -76,10 +76,13 @@
   function playAnimation(name, oneShot = false) {
     if (!name) return;
     oneShotAnimation = oneShot;
-    if (currentAnimation === name && !oneShot) return;
+    const sameLoop = currentAnimation === name && !oneShot;
+    if (sameLoop && !petVideoEl.paused && !petVideoEl.ended) return;
     currentAnimation = name;
     petVideoEl.loop = !oneShot;
-    petVideoEl.src = `${API}/assets/webm/${encodeURIComponent(name)}.webm`;
+    if (!sameLoop) {
+      petVideoEl.src = `${API}/assets/webm/${encodeURIComponent(name)}.webm`;
+    }
     petVideoEl.play().catch(() => {
       /* 忽略自动播放竞争 */
     });
@@ -99,7 +102,19 @@
     if (oneShotAnimation) {
       oneShotAnimation = false;
       syncAnimation();
+      return;
     }
+    // 循环视频偶发 ended 时立刻续播，避免工作状态卡在最后一帧。
+    if (petVideoEl.loop) {
+      petVideoEl.play().catch(() => {
+        /* 忽略自动播放竞争 */
+      });
+    }
+  });
+
+  petVideoEl.addEventListener('error', () => {
+    currentAnimation = '';
+    syncAnimation();
   });
 
   function scheduleIdleRandom() {

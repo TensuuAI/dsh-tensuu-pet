@@ -144,6 +144,34 @@ describe('SessionWatch & ToolDetail', () => {
     assert.deepEqual(h.settledCalls, [{ sessionId: 's-q', callId: 'call-1' }]);
   });
 
+  it('shows the current session todo when no tool is running', () => {
+    const h = makeWatchHarness();
+    const session: HostSessionLike = { header: { id: 'todo-1', title: '整理待办' } };
+    h.emit(session, { type: 'turn/start', seq: 1 });
+    h.emit(session, { type: 'user/message', seq: 2, data: {} });
+    h.emit(session, {
+      type: 'todo/write',
+      seq: 3,
+      data: {
+        todos: [
+          { status: 'completed', content: '已完成项' },
+          { status: 'in_progress', content: '核对发布说明' },
+        ],
+      },
+    });
+    assert.equal(h.workStatus.snapshot().task, '核对发布说明');
+
+    h.emit(session, {
+      type: 'tool/call',
+      seq: 4,
+      data: { name: 'read', callId: 'c-todo', arguments: '{"path":"/a/readme.md"}' },
+    });
+    assert.equal(h.workStatus.snapshot().task, '读取 readme.md');
+
+    h.emit(session, { type: 'tool/result', seq: 5, data: { callId: 'c-todo' } });
+    assert.equal(h.workStatus.snapshot().task, '核对发布说明');
+  });
+
   it('clears a stuck working state after the stale watchdog window', async () => {
     let onSession: SessionListener | null = null;
     const ctx = {
