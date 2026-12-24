@@ -1,0 +1,132 @@
+/**
+ * DSH 宿主上下文的受控结构化接口：避免把 any 泄漏到业务模块。
+ * @module @tensuuai/dsh-tensuu-pet/host/context
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type {
+  AskUserQuestionAnswer,
+  AskUserQuestionRequestEvent,
+  QuestionTimeoutId,
+} from '@deepseek-ai/dsh-user-questions/types';
+import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types';
+
+/** 宿主日志接口。 */
+export interface HostLogger {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+  debug?(message: string): void;
+}
+
+/** DSH 宿主会话头部的最小视图。 */
+export interface HostSessionHeaderLike {
+  readonly id?: string;
+  readonly title?: string;
+  readonly origin?: string;
+  readonly delegationDepth?: number;
+}
+
+/** DSH 宿主会话对象的最小视图。 */
+export interface HostSessionLike {
+  readonly id?: string;
+  readonly header?: HostSessionHeaderLike | null;
+}
+
+/** DSH 宿主活体 Agent 的最小视图。 */
+export interface HostAgentLike {
+  readonly id?: string;
+  readonly session?: HostSessionLike | null;
+}
+
+/** DSH 宿主 `webServer` 服务的最小视图。 */
+export interface HostWebServer {
+  readonly port?: number;
+  getOrigin?(): string;
+  register(route: {
+    readonly kind: 'prefix' | 'exact';
+    readonly path: string;
+    readonly auth?: 'required' | 'none';
+    readonly handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+  }): () => void;
+}
+
+/** DSH 宿主 `userQuestions` 服务的最小视图。 */
+export interface HostUserQuestionsService {
+  answer?(agent: unknown, callId: string, answer: AskUserQuestionAnswer): boolean;
+  holdTimeout?(agent: unknown, id: QuestionTimeoutId): boolean;
+}
+
+/** DSH 宿主 `agents` 注册表的最小视图。 */
+export interface HostAgentsService {
+  get?(sessionId: string): HostAgentLike | undefined;
+}
+
+/** DSH 宿主 `sessions` 注册表的最小视图。 */
+export interface HostSessionsService {
+  get?(sessionId: string): HostSessionLike | undefined;
+}
+
+/** DSH 宿主 `connection` 服务的最小视图（用于拼接已鉴权站点地址）。 */
+export interface HostConnectionService {
+  authenticatedUrl?(origin: string): string;
+}
+
+/** 宿主事件监听选项。 */
+export interface HostListenerOptions {
+  readonly prepend?: boolean;
+  readonly global?: boolean;
+}
+
+/** 宿主上下文最小契约（与 Cordis Context 运行时兼容）。 */
+export interface HostContext {
+  readonly webServer?: HostWebServer;
+  readonly userQuestions?: HostUserQuestionsService;
+  readonly agents?: HostAgentsService;
+  readonly sessions?: HostSessionsService;
+  readonly connection?: HostConnectionService;
+  logger?(name: string): HostLogger;
+  get?<T = unknown>(name: string): T | undefined;
+  effect(callback: () => (() => void) | void, label?: string): () => void;
+  inject?(deps: readonly string[], callback: (scope: HostContext) => void): unknown;
+  waterfall?(event: string, ...args: unknown[]): Promise<unknown>;
+  on(
+    event: 'user-questions/request',
+    listener: (
+      request: AskUserQuestionRequestEvent,
+      next: () => Promise<AskUserQuestionAnswer>,
+    ) => Promise<AskUserQuestionAnswer>,
+    options?: HostListenerOptions,
+  ): () => void;
+  on(
+    event: 'approval/request',
+    listener: (request: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>) => Promise<ApprovalOutcome>,
+    options?: HostListenerOptions,
+  ): () => void;
+  on(
+    event: 'session/event',
+    listener: (session: HostSessionLike, event: Record<string, unknown>) => void,
+    options?: HostListenerOptions,
+  ): () => void;
+  on(
+    event: 'agent/error',
+    listener: (payload: { readonly error?: unknown } | undefined) => void,
+    options?: HostListenerOptions,
+  ): () => void;
+}
+
+/** 宿主是否为 DSH Electron 桌面应用。 */
+export function isDesktopHost(): boolean {
+  return Boolean(process.versions.electron);
+}
+
+/** 从宿主上下文获取带插件前缀的结构化日志器。 */
+export function resolveHostLogger(ctx: HostContext, scope: string): HostLogger {
+  const fromCtx = ctx.logger?.(scope);
+  if (fromCtx) return fromCtx;
+  return {
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    debug: () => undefined,
+  };
+}

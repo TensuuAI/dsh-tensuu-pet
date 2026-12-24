@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DSH Tensuu Pet</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-root">
+      <!-- 悬浮工作交互卡片（默认折叠，点击气泡/徽标/宠物/通知展开） -->
+      <section id="work-card" class="work-card hidden" aria-label="工作交互卡片"></section>
+
+      <!-- 状态气泡与待办数量徽标 -->
+      <div id="bubble-wrap" class="bubble-wrap hidden">
+        <button id="status-bubble" class="status-bubble" type="button" title="点击展开工作卡片">
+          <span id="bubble-dot" class="bubble-dot"></span>
+          <span id="bubble-text" class="bubble-text"></span>
+          <span id="bubble-badge" class="bubble-badge hidden">0</span>
+        </button>
+      </div>
+
+      <!-- 桌面宠物主体舞台 -->
+      <div id="pet-stage" class="pet-stage size-medium" role="button" tabindex="0" aria-label="天枢工作桌宠">
+        <div id="attention-ring" class="attention-ring hidden"></div>
+        <video id="pet-video" class="pet-video" autoplay muted playsinline></video>
+        <span id="pet-corner-badge" class="pet-corner-badge hidden">0</span>
+      </div>
+
+      <!-- 右键快捷菜单 -->
+      <div id="context-menu" class="context-menu hidden" role="menu"></div>
+    </div>
+
+    <script src="./animation-picker.js"></script>
+    <script src="./card-view.js"></script>
+    <script src="./renderer.js"></script>
+  </body>
+</html>

@@ -1,0 +1,327 @@
+'use strict';
+/**
+ * 天枢工作桌宠（DSH Tensuu Pet）Electron Helper 主进程入口。
+ *
+ * 负责创建透明无边框桌面窗口、挂载 `dsh-pet://` 通信协议桥、管理跨平台点击穿透、
+ * 原生系统通知、系统托盘以及宿主存活看门狗。
+ * @module @tensuuai/dsh-tensuu-pet/electron-helper/main
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { BrowserWindow, Notification, app, ipcMain, nativeImage, protocol, screen } = require('electron');
+const { createBridge } = require('./main/bridge.js');
+const { createTray } = require('./main/tray.js');
+const { dshHomeDir, resolveUserDataDir } = require('./main/user-data.js');
+const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./platform/host-liveness.js');
+const { POINTER_POLL_MS } = require('./platform/pointer-target.js');
+const {
+  TASKBAR_WATCHDOG_TICK_MS,
+  shouldRunTaskbarWatchdog,
+  taskbarWatchdogEnabledFromEnv,
+} = require('./platform/taskbar-watchdog.js');
+const { topmostLevel } = require('./platform/topmost-watchdog.js');
+const { trayPlatform } = require('./platform/tray-platform.js');
+
+const WINDOW_WIDTH = 440;
+const WINDOW_HEIGHT = 610;
+const ASSETS_ROOT = path.resolve(__dirname, '..', '..', 'assets');
+const HOST_PID = parseHostPid(process.env.DSH_TENSUU_PET_HOST_PID);
+const BRIDGE_TOKEN = String(process.env.DSH_TENSUU_PET_BRIDGE_TOKEN || '');
+
+// 确保受限环境下的 userData 目录可写
+try {
+  const decided = resolveUserDataDir({
+    currentDir: app.getPath('userData'),
+    dshHome: dshHomeDir(),
+    appMode: false,
+  });
+  if (decided.fallback) app.setPath('userData', decided.dir);
+} catch {
+  /* 忽略 */
+}
+
+// 注册特权协议，使渲染层可以正常 fetch 并流式播放 WebM 视频
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'dsh-pet',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+if (trayPlatform(process.platform).hideDock && app.dock) {
+  app.dock.hide();
+}
+
+/** @type {BrowserWindow | null} */
+let mainWin = null;
+let trayCtrl = null;
+let latestConfig = {};
+let interactiveRects = [];
+let isDragging = false;
+let isIgnoringMouse = true;
+let pointerTimer = null;
+let hostTimer = null;
+let taskbarTimer = null;
+let shuttingDown = false;
+
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (pointerTimer) clearInterval(pointerTimer);
+  if (hostTimer) clearInterval(hostTimer);
+  if (taskbarTimer) clearInterval(taskbarTimer);
+  trayCtrl?.destroy();
+  bridge.close();
+  if (mainWin && !mainWin.isDestroyed()) mainWin.destroy();
+  app.exit(0);
+}
+
+process.stdout.on('error', (err) => {
+  if (isBrokenPipeError(err)) shutdown();
+});
+process.stderr.on('error', (err) => {
+  if (isBrokenPipeError(err)) shutdown();
+});
+
+const bridge = createBridge({ token: BRIDGE_TOKEN, onQuit: shutdown });
+
+function applyIgnoreMouse(nextIgnore) {
+  if (!mainWin || mainWin.isDestroyed() || nextIgnore === isIgnoringMouse) return;
+  isIgnoringMouse = nextIgnore;
+  mainWin.setIgnoreMouseEvents(nextIgnore, { forward: true });
+}
+
+function pointInsideAnyRect(winBounds, point, rects) {
+  const localX = point.x - winBounds.x;
+  const localY = point.y - winBounds.y;
+  for (const rect of rects) {
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) continue;
+    if (
+      localX >= rect.x - 4 &&
+      localX <= rect.x + rect.width + 4 &&
+      localY >= rect.y - 4 &&
+      localY <= rect.y + rect.height + 4
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function startPointerPoll() {
+  pointerTimer = setInterval(() => {
+    if (!mainWin || mainWin.isDestroyed() || !mainWin.isVisible()) return;
+    if (isDragging) {
+      applyIgnoreMouse(false);
+      return;
+    }
+    const point = screen.getCursorScreenPoint();
+    const bounds = mainWin.getBounds();
+    const inWindow =
+      point.x >= bounds.x &&
+      point.x < bounds.x + bounds.width &&
+      point.y >= bounds.y &&
+      point.y < bounds.y + bounds.height;
+    if (!inWindow) {
+      applyIgnoreMouse(true);
+      return;
+    }
+    const hit = pointInsideAnyRect(bounds, point, interactiveRects);
+    applyIgnoreMouse(!hit);
+  }, POINTER_POLL_MS);
+  pointerTimer.unref?.();
+}
+
+function clampPositionToWorkAreas(x, y, width, height) {
+  const displays = screen.getAllDisplays();
+  if (displays.length === 0) return { x, y };
+  const center = { x: x + width / 2, y: y + height / 2 };
+  const target = screen.getDisplayNearestPoint(center) || screen.getPrimaryDisplay();
+  const area = target.workArea;
+  const clampedX = Math.max(area.x - Math.round(width * 0.4), Math.min(area.x + area.width - 80, x));
+  const clampedY = Math.max(area.y - Math.round(height * 0.3), Math.min(area.y + area.height - 80, y));
+  return { x: Math.round(clampedX), y: Math.round(clampedY) };
+}
+
+function createWindow() {
+  const primary = screen.getPrimaryDisplay().workArea;
+  const initialX = Math.round(primary.x + primary.width - WINDOW_WIDTH - 20);
+  const initialY = Math.round(primary.y + primary.height - WINDOW_HEIGHT - 12);
+
+  mainWin = new BrowserWindow({
+    x: initialX,
+    y: initialY,
+    width: WINDOW_WIDTH,
+    height: WINDOW_HEIGHT,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    show: true,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWin.setAlwaysOnTop(true, topmostLevel(process.platform));
+  mainWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  mainWin.setIgnoreMouseEvents(true, { forward: true });
+  isIgnoringMouse = true;
+
+  void mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+function resolveNotificationIcon(iconNameOrKind) {
+  const safeName = String(iconNameOrKind || '').replace(/[^a-z0-9_-]/giu, '');
+  const candidates = [
+    safeName ? `${safeName}.png` : '',
+    safeName ? `notify-${safeName}.png` : '',
+    'notify-done.png',
+  ].filter(Boolean);
+  for (const file of candidates) {
+    const fullPath = path.join(ASSETS_ROOT, 'pic', file);
+    if (fs.existsSync(fullPath)) return nativeImage.createFromPath(fullPath);
+  }
+  const fallback = path.join(ASSETS_ROOT, 'logo.png');
+  return fs.existsSync(fallback) ? nativeImage.createFromPath(fallback) : undefined;
+}
+
+function registerIpc() {
+  ipcMain.on('pet:interactive-rects', (_event, payload) => {
+    interactiveRects = Array.isArray(payload?.rects) ? payload.rects : [];
+    isDragging = Boolean(payload?.dragging);
+    if (isDragging) applyIgnoreMouse(false);
+  });
+
+  ipcMain.on('pet:move-by', (_event, payload) => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    const dx = Number(payload?.dx) || 0;
+    const dy = Number(payload?.dy) || 0;
+    if (dx === 0 && dy === 0) return;
+    const cur = mainWin.getBounds();
+    const next = clampPositionToWorkAreas(cur.x + dx, cur.y + dy, cur.width, cur.height);
+    mainWin.setPosition(next.x, next.y, false);
+  });
+
+  ipcMain.on('pet:set-topmost', (_event, flag) => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    const onTop = Boolean(flag);
+    mainWin.setAlwaysOnTop(onTop, onTop ? topmostLevel(process.platform) : 'normal');
+  });
+
+  ipcMain.on('pet:request-focus', () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    applyIgnoreMouse(false);
+    mainWin.focus();
+  });
+
+  ipcMain.on('pet:notify', (_event, payload) => {
+    if (!Notification.isSupported()) return;
+    const title = String(payload?.title || '天枢桌宠').slice(0, 120);
+    const body = String(payload?.body || '').slice(0, 240);
+    const notification = new Notification({
+      title,
+      body,
+      icon: resolveNotificationIcon(payload?.icon || payload?.kind),
+      silent: false,
+    });
+    notification.on('click', () => {
+      if (mainWin && !mainWin.isDestroyed()) {
+        if (!mainWin.isVisible()) mainWin.show();
+        mainWin.webContents.send('pet:notification-clicked', {
+          kind: payload?.kind || 'done',
+          sessionId: payload?.sessionId || null,
+          interactionId: payload?.interactionId || null,
+        });
+      }
+    });
+    notification.show();
+  });
+}
+
+async function syncConfigFromHost() {
+  try {
+    const res = await bridge.request('GET', '/dsh-tensuu-pet/config');
+    if (res.status === 200 && res.body) {
+      latestConfig = JSON.parse(res.body);
+      trayCtrl?.refresh();
+    }
+  } catch {
+    /* 忽略初始同步失败 */
+  }
+}
+
+app.whenReady().then(async () => {
+  bridge.registerProtocol(protocol);
+  await bridge.start();
+  registerIpc();
+  createWindow();
+  startPointerPoll();
+  await syncConfigFromHost();
+
+  if (latestConfig.trayEnabled !== false) {
+    try {
+      trayCtrl = createTray({
+        assetsRoot: ASSETS_ROOT,
+        isVisible: () => Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible()),
+        onToggleVisible: () => {
+          if (!mainWin || mainWin.isDestroyed()) return;
+          if (mainWin.isVisible()) mainWin.hide();
+          else mainWin.show();
+        },
+        onOpenCard: () => {
+          if (!mainWin || mainWin.isDestroyed()) return;
+          if (!mainWin.isVisible()) mainWin.show();
+          mainWin.webContents.send('pet:tray-action', { action: 'open-card' });
+        },
+        onRevealHost: () => {
+          void bridge.request('POST', '/dsh-tensuu-pet/reveal');
+        },
+        onUpdateConfig: (patch) => {
+          latestConfig = { ...latestConfig, ...patch };
+          trayCtrl?.refresh();
+          void bridge.request('PUT', '/dsh-tensuu-pet/config', JSON.stringify(patch));
+        },
+        getConfig: () => latestConfig,
+      });
+    } catch {
+      trayCtrl = null;
+    }
+  }
+
+  if (HOST_PID > 0) {
+    hostTimer = setInterval(() => {
+      if (hostIsGone(HOST_PID)) shutdown();
+    }, HOST_POLL_MS);
+    hostTimer.unref?.();
+  }
+
+  if (
+    shouldRunTaskbarWatchdog(
+      process.platform,
+      taskbarWatchdogEnabledFromEnv(process.env.DSH_TENSUU_PET_TASKBAR_WATCHDOG),
+    )
+  ) {
+    taskbarTimer = setInterval(() => {
+      if (mainWin && !mainWin.isDestroyed()) mainWin.setSkipTaskbar(true);
+    }, TASKBAR_WATCHDOG_TICK_MS);
+    taskbarTimer.unref?.();
+  }
+});
+
+app.on('window-all-closed', () => {
+  /* 保持托盘存活，直到宿主发出 /quit */
+});

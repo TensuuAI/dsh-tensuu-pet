@@ -1,0 +1,113 @@
+/**
+ * 桌面桌宠配置唯一真源：schema、默认值、校验与补丁合并。
+ * @module @tensuuai/dsh-tensuu-pet/shared/config
+ */
+import { z } from 'zod';
+
+/** 宠物初始停靠角落。 */
+export const PET_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+
+/** 宠物停靠角落类型。 */
+export type PetCorner = (typeof PET_CORNERS)[number];
+
+/** 桌面桌宠配置 schema（严格拒绝未知键）。 */
+export const petConfigSchema = z
+  .object({
+    /** 是否启用桌面宠物。 */
+    enabled: z.boolean().default(true),
+    /** 宠物显示名称。 */
+    petName: z.string().trim().min(1).max(32).default('蓝毛小助手'),
+    /** 宠物显示宽度（像素），高度按 16:9 等比换算。 */
+    sizePx: z.number().int().min(180).max(640).default(340),
+    /** 宠物初始停靠角落。 */
+    corner: z.enum(PET_CORNERS).default('bottom-right'),
+    /** 距屏幕左右边缘偏移（像素）。 */
+    marginXPx: z.number().int().min(0).max(400).default(28),
+    /** 距屏幕上下边缘偏移（像素）。 */
+    marginYPx: z.number().int().min(0).max(400).default(48),
+    /** 新提问或审批到达时是否自动展开交互卡片；默认 false（不抢焦点，点击气泡/角标/通知展开）。 */
+    autoExpandCard: z.boolean().default(false),
+    /** 是否发送操作系统原生通知。 */
+    notificationsEnabled: z.boolean().default(true),
+    /** 点击宠物时是否播放内置音效。 */
+    clickSoundEnabled: z.boolean().default(true),
+    /** 是否静默定时自动化任务触发的会话回合。 */
+    automationSilent: z.boolean().default(false),
+    /** 是否在系统托盘常驻快捷图标。 */
+    trayEnabled: z.boolean().default(true),
+    /** 拖拽宠物时是否限制在当前显示器工作区内。 */
+    confineToScreen: z.boolean().default(true),
+    /** 空闲时是否从全部 115 个素材中随机轮播轻松小动作。 */
+    idleRandomAnimations: z.boolean().default(true),
+    /** 唤起 DSH 桌面主窗口使用的自定义协议名（不含 ://）。 */
+    revealScheme: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z][a-zA-Z0-9+.-]{0,31}$/)
+      .default('dsh'),
+  })
+  .strict();
+
+/** 只读成品配置。 */
+export type PetConfig = Readonly<z.infer<typeof petConfigSchema>>;
+
+/** 部分更新补丁 schema（至少提供一个合法字段，拒绝未知字段）。 */
+export const petConfigPatchSchema = petConfigSchema.partial().strict();
+
+/** 配置补丁类型。 */
+export type PetConfigPatch = z.infer<typeof petConfigPatchSchema>;
+
+/** 配置解析结果判别联合。 */
+export type ConfigParseResult =
+  | { readonly ok: true; readonly config: PetConfig }
+  | { readonly ok: false; readonly error: { readonly code: 'invalid-config'; readonly message: string } };
+
+/** 返回内置默认配置（只读冻结副本）。 */
+export function defaultPetConfig(): PetConfig {
+  return Object.freeze(petConfigSchema.parse({}));
+}
+
+/**
+ * 解析并校验完整配置对象。
+ *
+ * @param raw - 外部未校验输入（如磁盘 JSON 或路由参数）。
+ * @returns 已填满默认值的只读配置，或带结构化错误码的失败结果。
+ */
+export function parsePetConfig(raw: unknown): ConfigParseResult {
+  const result = petConfigSchema.safeParse(raw ?? {});
+  if (!result.success) {
+    const first = result.error.issues[0];
+    const path = first && first.path.length > 0 ? first.path.join('.') : 'config';
+    return {
+      ok: false,
+      error: {
+        code: 'invalid-config',
+        message: `${path}: ${first?.message ?? 'invalid value'}`,
+      },
+    };
+  }
+  return { ok: true, config: Object.freeze(result.data) };
+}
+
+/**
+ * 将部分配置补丁合并到当前成品配置上并校验。
+ *
+ * @param current - 当前已校验配置。
+ * @param rawPatch - 外部提交的局部更新字段。
+ * @returns 合并后的只读配置或校验错误。
+ */
+export function applyPetConfigPatch(current: PetConfig, rawPatch: unknown): ConfigParseResult {
+  const patchResult = petConfigPatchSchema.safeParse(rawPatch);
+  if (!patchResult.success) {
+    const first = patchResult.error.issues[0];
+    const path = first && first.path.length > 0 ? first.path.join('.') : 'patch';
+    return {
+      ok: false,
+      error: {
+        code: 'invalid-config',
+        message: `${path}: ${first?.message ?? 'invalid patch'}`,
+      },
+    };
+  }
+  return parsePetConfig({ ...current, ...patchResult.data });
+}

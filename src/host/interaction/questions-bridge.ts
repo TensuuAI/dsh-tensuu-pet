@@ -1,0 +1,243 @@
+/**
+ * 提问直连桥接：前置拦截 Cordis `user-questions/request` 瀑布流并与 DSH 网页端竞速，
+ * 同时支持 timed 模式超时转入 `continued` 后的 `ctx.userQuestions.answer` 后台续答。
+ *
+ * 必须始终成立：网页端未连接（next 抛出 NO_PROVIDER）时不得中断桌面宠等待；
+ * 任一端率先完成作答或请求被 signal 取消时，另一端必须立刻收敛且不留下未处理 Promise。
+ * @module @tensuuai/dsh-tensuu-pet/host/interaction/questions-bridge
+ */
+import { randomUUID } from 'node:crypto';
+import type {
+  AskUserQuestionAnswer,
+  AskUserQuestionItem,
+  AskUserQuestionRequestEvent,
+} from '@deepseek-ai/dsh-user-questions/types';
+import type { InteractionSubmitResult } from '../../shared/interaction.ts';
+import type { NotifyFrame } from '../../shared/notify.ts';
+import type { HostAgentLike, HostContext, HostLogger } from '../context.ts';
+import type { InteractionQueue } from './queue.ts';
+
+/** 提问桥接依赖。 */
+export interface QuestionsBridgeDeps {
+  readonly ctx: HostContext;
+  readonly queue: InteractionQueue;
+  readonly logger: HostLogger;
+  readonly onNotify: (frame: NotifyFrame) => void;
+  readonly nowMs?: () => number;
+}
+
+/** 提问桥接句柄：供 session-watch 登记或收敛 `continued` 提问。 */
+export interface QuestionsBridge {
+  /** 将已转入 `continued` 状态的 timed 提问登记到桌面待处理队列。 */
+  registerContinued(sessionId: string, callId: string, questions: readonly AskUserQuestionItem[]): void;
+  /** 当会话日志确认该提问已由别处回答时，从队列中移除。 */
+  settleContinued(sessionId: string, callId: string): void;
+}
+
+/** 提取错误上的稳定业务错误码。 */
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/** 从提问请求里的 Agent 推断所属会话 ID 与标题。 */
+function sessionMetaOf(
+  ctx: HostContext,
+  agent: HostAgentLike | undefined,
+): { readonly sessionId: string; readonly sessionTitle: string | null } {
+  const session = agent?.session;
+  const sessionId = String(session?.header?.id ?? session?.id ?? agent?.id ?? 'unknown');
+  const fromHeader = session?.header?.title?.trim();
+  if (fromHeader) return { sessionId, sessionTitle: fromHeader };
+  const fromRegistry = ctx.sessions?.get?.(sessionId)?.header?.title?.trim();
+  return { sessionId, sessionTitle: fromRegistry || null };
+}
+
+/** 取首道题目的可读题干，用于原生系统通知正文。 */
+function firstQuestionText(questions: readonly AskUserQuestionItem[]): string {
+  const first = questions[0];
+  if (!first) return '';
+  const localized = first.intent?.kind === 'approval' ? first.intent.display?.question : undefined;
+  return localized?.zh ?? localized?.['zh-CN'] ?? localized?.en ?? first.question;
+}
+
+/**
+ * 挂载提问瀑布流拦截器与 `continued` 续答能力。
+ *
+ * @param deps - 宿主上下文、待处理队列、日志与通知回调。
+ * @returns 用于联动 `continued` 提问的桥接句柄。
+ */
+export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBridge {
+  const { ctx, queue, logger, onNotify } = deps;
+  const nowMs = deps.nowMs ?? Date.now;
+
+  ctx.effect(() => {
+    const dispose = ctx.on(
+      'user-questions/request',
+      (request: AskUserQuestionRequestEvent, next: () => Promise<AskUserQuestionAnswer>) => {
+        const id = `q_${randomUUID()}`;
+        const agent = request.agent as HostAgentLike | undefined;
+        const { sessionId, sessionTitle } = sessionMetaOf(ctx, agent);
+        const callId = request.wait?.callId ? String(request.wait.callId) : null;
+        const timeoutId = request.timeout?.id ?? null;
+
+        let settled = false;
+        let resolveDesktop!: (answer: AskUserQuestionAnswer) => void;
+        let rejectDesktop!: (reason: unknown) => void;
+        const desktopPromise = new Promise<AskUserQuestionAnswer>((resolve, reject) => {
+          resolveDesktop = resolve;
+          rejectDesktop = reject;
+        });
+
+        const cleanup = (): void => {
+          request.signal?.removeEventListener('abort', onAbort);
+          queue.remove(id);
+        };
+
+        const onAbort = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          rejectDesktop(request.signal?.reason ?? new Error('ask_user_question aborted'));
+        };
+
+        if (request.signal?.aborted) {
+          return Promise.reject(request.signal.reason ?? new Error('ask_user_question aborted'));
+        }
+        request.signal?.addEventListener('abort', onAbort, { once: true });
+
+        const item = queue.enqueueQuestion({
+          id,
+          sessionId,
+          sessionTitle,
+          callId,
+          mode: 'foreground',
+          timeoutId: timeoutId ? String(timeoutId) : null,
+          createdAtMs: nowMs(),
+          questions: request.questions,
+          onSubmit: (answer): InteractionSubmitResult => {
+            if (settled) {
+              return { ok: false, error: { code: 'already-settled', message: '该提问已在别处完成作答' } };
+            }
+            settled = true;
+            cleanup();
+            resolveDesktop(answer);
+            return { ok: true, id };
+          },
+          onHoldTimeout:
+            timeoutId && agent && typeof ctx.userQuestions?.holdTimeout === 'function'
+              ? () => {
+                  try {
+                    return ctx.userQuestions?.holdTimeout?.(agent, timeoutId) === true;
+                  } catch {
+                    return false;
+                  }
+                }
+              : undefined,
+        });
+
+        onNotify({
+          kind: 'question',
+          id: `notify_${id}`,
+          interactionId: item.id,
+          sessionId: item.sessionId,
+          sessionTitle: item.sessionTitle,
+          questionText: firstQuestionText(item.questions),
+          questionCount: item.questions.length,
+        });
+
+        // 同时放行给 DSH 网页端：网页端先答则桌宠自动收敛；若网页端未连接（NO_PROVIDER）则静默等待桌宠作答。
+        const downstream = Promise.resolve()
+          .then(() => next())
+          .then(
+            (answer) => {
+              if (!settled) {
+                settled = true;
+                cleanup();
+              }
+              return answer;
+            },
+            (error: unknown) => {
+              if (settled) return desktopPromise;
+              if (errorCodeOf(error) === 'NO_PROVIDER') {
+                logger.debug?.(`[tensuu-pet] 网页端未连接，保留桌面宠等待提问 ${id}`);
+                return desktopPromise;
+              }
+              settled = true;
+              cleanup();
+              throw error;
+            },
+          );
+
+        // 防止胜出方返回后，另一路滞后 reject 成为 unhandledRejection。
+        void desktopPromise.catch(() => undefined);
+        void downstream.catch(() => undefined);
+
+        return Promise.race([desktopPromise, downstream]);
+      },
+      { prepend: true },
+    );
+    return () => dispose();
+  }, 'tensuu-pet: user-questions waterfall');
+
+  return {
+    registerContinued(sessionId, callId, questions) {
+      if (questions.length === 0) return;
+      const id = `qc_${sessionId}_${callId}`;
+      const title = ctx.sessions?.get?.(sessionId)?.header?.title?.trim() ?? null;
+      const item = queue.enqueueQuestion({
+        id,
+        sessionId,
+        sessionTitle: title,
+        callId,
+        mode: 'continued',
+        createdAtMs: nowMs(),
+        questions,
+        onSubmit: (answer): InteractionSubmitResult => {
+          const userQuestions = ctx.userQuestions ?? ctx.get?.('userQuestions');
+          const agents = ctx.agents ?? ctx.get?.('agents');
+          const liveAgent = (agents as { get?: (sid: string) => unknown } | undefined)?.get?.(sessionId);
+          if (!liveAgent) {
+            return {
+              ok: false,
+              error: { code: 'agent-unavailable', message: '原会话当前未处于活跃运行状态，请跳转到会话查看' },
+            };
+          }
+          const answerFn = (
+            userQuestions as { answer?: (a: unknown, c: string, ans: AskUserQuestionAnswer) => boolean } | undefined
+          )?.answer;
+          if (typeof answerFn !== 'function') {
+            return {
+              ok: false,
+              error: { code: 'submit-failed', message: '当前 DSH 版本不支持后台提问续答接口' },
+            };
+          }
+          try {
+            const accepted = answerFn.call(userQuestions, liveAgent, callId, answer);
+            if (!accepted) {
+              return { ok: false, error: { code: 'already-settled', message: '该提问已关闭或已在网页端作答' } };
+            }
+            return { ok: true, id };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            logger.warn(`[tensuu-pet] 后台提问续答失败 (${callId})：${message}`);
+            return { ok: false, error: { code: 'submit-failed', message } };
+          }
+        },
+      });
+      onNotify({
+        kind: 'question',
+        id: `notify_${id}`,
+        interactionId: item.id,
+        sessionId: item.sessionId,
+        sessionTitle: item.sessionTitle,
+        questionText: firstQuestionText(item.questions),
+        questionCount: item.questions.length,
+      });
+    },
+    settleContinued(sessionId, callId) {
+      queue.removeByCall(sessionId, callId, 'question');
+    },
+  };
+}

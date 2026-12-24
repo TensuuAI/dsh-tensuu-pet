@@ -1,0 +1,457 @@
+/**
+ * 天枢工作桌宠渲染层主控制器：长轮询 `StateHub` 快照、WebM 动画循环、气泡/徽标、卡片展开、拖拽、原生通知与点击穿透上报。
+ * @module @tensuuai/dsh-tensuu-pet/electron-helper/renderer/main
+ */
+(function startPetRenderer() {
+  'use strict';
+
+  const bridge = window.tensuuPet;
+  if (!bridge) return;
+  const API = bridge.apiBase;
+
+  const workCardEl = document.getElementById('work-card');
+  const bubbleWrapEl = document.getElementById('bubble-wrap');
+  const statusBubbleEl = document.getElementById('status-bubble');
+  const bubbleDotEl = document.getElementById('bubble-dot');
+  const bubbleTextEl = document.getElementById('bubble-text');
+  const bubbleBadgeEl = document.getElementById('bubble-badge');
+  const petStageEl = document.getElementById('pet-stage');
+  const petVideoEl = document.getElementById('pet-video');
+  const attentionRingEl = document.getElementById('attention-ring');
+  const petCornerBadgeEl = document.getElementById('pet-corner-badge');
+  const contextMenuEl = document.getElementById('context-menu');
+
+  const picker = new window.TensuuAnimationPicker();
+  const clickAudio = new Audio(`${API}/assets/sound/click-duck.wav`);
+  clickAudio.preload = 'auto';
+
+  let state = {
+    counter: 0,
+    config: {
+      enabled: true,
+      petName: '蓝毛小助手',
+      sizePx: 340,
+      autoExpandCard: false,
+      notificationsEnabled: true,
+      clickSoundEnabled: true,
+      idleRandomAnimations: true,
+      automationSilent: false,
+    },
+    workStatus: { state: null, task: null, sessionId: null, sessionTitle: null, updatedAtMs: 0 },
+    pendingQueue: [],
+  };
+
+  let cardOpen = false;
+  let menuOpen = false;
+  let dragging = false;
+  let dragMoved = false;
+  let dragStartScreenX = 0;
+  let dragStartScreenY = 0;
+  let currentAnimation = '';
+  let oneShotAnimation = false;
+  let idleRandomTimer = null;
+  let seenNotifyCounter = -1;
+  let seenInteractionIds = new Set();
+
+  const STATE_DEFAULT_TEXT = {
+    thinking: '思考中…',
+    working: '执行工具中…',
+    result: '整理结果…',
+    waiting: '等你确认',
+    success: '任务完成',
+    error: '运行出错',
+  };
+
+  function sizeClassOf(sizePx) {
+    const px = Number(sizePx) || 340;
+    if (px <= 280) return 'size-small';
+    if (px >= 400) return 'size-large';
+    return 'size-medium';
+  }
+
+  function playAnimation(name, oneShot = false) {
+    if (!name) return;
+    oneShotAnimation = oneShot;
+    if (currentAnimation === name && !oneShot) return;
+    currentAnimation = name;
+    petVideoEl.loop = !oneShot;
+    petVideoEl.src = `${API}/assets/webm/${encodeURIComponent(name)}.webm`;
+    petVideoEl.play().catch(() => {
+      /* 忽略自动播放竞争 */
+    });
+  }
+
+  function syncAnimation() {
+    if (dragging) {
+      playAnimation(picker.forDrag(), false);
+      return;
+    }
+    if (oneShotAnimation) return;
+    const desired = picker.forWorkState(state.workStatus?.state || null);
+    playAnimation(desired, false);
+  }
+
+  petVideoEl.addEventListener('ended', () => {
+    if (oneShotAnimation) {
+      oneShotAnimation = false;
+      syncAnimation();
+    }
+  });
+
+  function scheduleIdleRandom() {
+    if (idleRandomTimer) clearInterval(idleRandomTimer);
+    idleRandomTimer = setInterval(() => {
+      if (!state.config?.idleRandomAnimations) return;
+      if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
+      if (oneShotAnimation) return;
+      playAnimation(picker.pickRandomIdle(), true);
+    }, 18_000);
+  }
+
+  function reportInteractiveRects() {
+    const rects = [];
+    const collect = (node) => {
+      if (!node || node.classList.contains('hidden')) return;
+      const r = node.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        rects.push({
+          x: Math.floor(r.left),
+          y: Math.floor(r.top),
+          width: Math.ceil(r.width),
+          height: Math.ceil(r.height),
+        });
+      }
+    };
+    collect(petStageEl);
+    if (!bubbleWrapEl.classList.contains('hidden')) collect(statusBubbleEl);
+    if (cardOpen) collect(workCardEl);
+    if (menuOpen) collect(contextMenuEl);
+    bridge.setInteractiveRects(rects, dragging);
+  }
+
+  async function apiJson(path, method = 'GET', payload) {
+    const res = await fetch(`${API}${path}`, {
+      method,
+      headers: payload !== undefined ? { 'content-type': 'application/json' } : undefined,
+      body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      cache: 'no-store',
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    return { ok: res.ok, status: res.status, data: json };
+  }
+
+  const cardView = new window.TensuuWorkCardView(workCardEl, {
+    onClose: () => {
+      cardOpen = false;
+      renderAll();
+    },
+    onRerender: () => renderAll(),
+    onRequestKeyboardFocus: () => bridge.requestKeyboardFocus(),
+    onHoldTimeout: (interactionId) => {
+      void apiJson(`/interactions/${encodeURIComponent(interactionId)}/hold`, 'POST');
+    },
+    onFocusSession: (sessionId) => {
+      void apiJson('/focus-session', 'POST', { sessionId });
+    },
+    onRevealHost: () => {
+      void apiJson('/reveal', 'POST');
+    },
+    onSubmitAnswer: async (interactionId, answerPayload) => {
+      const res = await apiJson(`/interactions/${encodeURIComponent(interactionId)}/answer`, 'POST', answerPayload);
+      if (res.ok) return { ok: true };
+      return { ok: false, message: res.data?.error?.message || `提交失败 (${res.status})` };
+    },
+    onSubmitApproval: async (interactionId, decision) => {
+      const res = await apiJson(`/interactions/${encodeURIComponent(interactionId)}/approve`, 'POST', { decision });
+      if (res.ok) return { ok: true };
+      return { ok: false, message: res.data?.error?.message || `审批失败 (${res.status})` };
+    },
+  });
+
+  function renderConfigVisuals() {
+    const cfg = state.config || {};
+    petStageEl.classList.remove('size-small', 'size-medium', 'size-large');
+    petStageEl.classList.add(sizeClassOf(cfg.sizePx));
+  }
+
+  function renderBubbleAndBadges() {
+    const count = state.pendingQueue.length;
+    const ws = state.workStatus || {};
+    const activeState = ws.state;
+    const showBubble = count > 0 || Boolean(activeState);
+
+    if (!showBubble) {
+      bubbleWrapEl.classList.add('hidden');
+      attentionRingEl.classList.add('hidden');
+      petCornerBadgeEl.classList.add('hidden');
+      return;
+    }
+
+    bubbleWrapEl.classList.remove('hidden');
+    statusBubbleEl.classList.toggle('waiting', activeState === 'waiting' || count > 0);
+    bubbleDotEl.className = `bubble-dot ${activeState || 'waiting'}`;
+
+    const text =
+      count > 0
+        ? ws.task || (count > 1 ? `${count} 项待处理确认` : '等你确认')
+        : ws.task || STATE_DEFAULT_TEXT[activeState] || '';
+    bubbleTextEl.textContent = text;
+
+    if (count > 0) {
+      bubbleBadgeEl.textContent = String(count);
+      bubbleBadgeEl.classList.remove('hidden');
+      petCornerBadgeEl.textContent = String(count);
+      petCornerBadgeEl.classList.remove('hidden');
+      attentionRingEl.classList.remove('hidden');
+    } else {
+      bubbleBadgeEl.classList.add('hidden');
+      petCornerBadgeEl.classList.add('hidden');
+      attentionRingEl.classList.add('hidden');
+    }
+  }
+
+  function renderAll() {
+    renderConfigVisuals();
+    renderBubbleAndBadges();
+    if (cardOpen) {
+      workCardEl.classList.remove('hidden');
+      cardView.render(state);
+    } else {
+      workCardEl.classList.add('hidden');
+    }
+    syncAnimation();
+    requestAnimationFrame(reportInteractiveRects);
+  }
+
+  function handleIncomingSnapshot(snapshot, isInitial = false) {
+    const sections = snapshot?.sections || {};
+    const nextConfig = sections.config?.data || state.config;
+    const nextWorkStatus = sections.workStatus?.data || state.workStatus;
+    const nextItems = Array.isArray(sections.pendingQueue?.data) ? sections.pendingQueue.data : [];
+
+    const prevIds = seenInteractionIds;
+    const nextIds = new Set(nextItems.map((i) => i.id));
+    const hasNewInteraction = !isInitial && nextItems.some((i) => !prevIds.has(i.id));
+    seenInteractionIds = nextIds;
+
+    state = {
+      counter: typeof snapshot?.counter === 'number' ? snapshot.counter : state.counter,
+      config: nextConfig,
+      workStatus: nextWorkStatus,
+      pendingQueue: nextItems,
+    };
+
+    if (hasNewInteraction && state.config?.autoExpandCard) {
+      const newest = nextItems.find((i) => !prevIds.has(i.id));
+      if (newest) cardView.selectInteraction(newest.id);
+      cardOpen = true;
+    }
+
+    const notifyLeaf = sections.notify;
+    if (notifyLeaf && typeof notifyLeaf.counter === 'number') {
+      if (isInitial) {
+        seenNotifyCounter = notifyLeaf.counter;
+      } else if (notifyLeaf.counter > seenNotifyCounter && notifyLeaf.data) {
+        seenNotifyCounter = notifyLeaf.counter;
+        if (state.config?.notificationsEnabled !== false) {
+          bridge.showNativeNotification(notifyLeaf.data);
+        }
+      }
+    }
+
+    renderAll();
+  }
+
+  // ===== 右键快捷菜单 =====
+  function closeMenu() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    contextMenuEl.classList.add('hidden');
+    reportInteractiveRects();
+  }
+
+  function openMenu(clientX, clientY) {
+    const cfg = state.config || {};
+    contextMenuEl.innerHTML = '';
+    const addItem = (label, right, onClick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-item';
+      const leftSpan = document.createElement('span');
+      leftSpan.textContent = label;
+      const rightSpan = document.createElement('span');
+      rightSpan.textContent = right || '';
+      btn.appendChild(leftSpan);
+      btn.appendChild(rightSpan);
+      btn.addEventListener('click', () => {
+        closeMenu();
+        onClick();
+      });
+      contextMenuEl.appendChild(btn);
+    };
+    const addSep = () => {
+      const sep = document.createElement('div');
+      sep.className = 'menu-sep';
+      contextMenuEl.appendChild(sep);
+    };
+
+    addItem(
+      cardOpen ? '收起工作卡片' : '展开工作卡片',
+      state.pendingQueue.length > 0 ? String(state.pendingQueue.length) : '',
+      () => {
+        cardOpen = !cardOpen;
+        renderAll();
+      },
+    );
+    addItem('唤起 DSH 主窗口', '↗', () => void apiJson('/reveal', 'POST'));
+    addSep();
+    const curSize = Number(cfg.sizePx) || 340;
+    const sizeLabel = curSize <= 280 ? '小' : curSize >= 400 ? '大' : '中';
+    addItem('尺寸：小 / 中 / 大', sizeLabel, () => {
+      const next = curSize <= 280 ? 340 : curSize >= 400 ? 260 : 440;
+      void apiJson('/config', 'PUT', { sizePx: next });
+    });
+    addItem('提问/审批自动弹卡', cfg.autoExpandCard ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { autoExpandCard: !cfg.autoExpandCard });
+    });
+    addItem('系统通知提醒', cfg.notificationsEnabled !== false ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { notificationsEnabled: cfg.notificationsEnabled === false });
+    });
+    addItem('点击反馈音效', cfg.clickSoundEnabled !== false ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { clickSoundEnabled: cfg.clickSoundEnabled === false });
+    });
+    addItem('空闲随机动作', cfg.idleRandomAnimations !== false ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { idleRandomAnimations: cfg.idleRandomAnimations === false });
+    });
+
+    menuOpen = true;
+    contextMenuEl.classList.remove('hidden');
+    const menuRect = contextMenuEl.getBoundingClientRect();
+    const left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, clientX - menuRect.width));
+    const top = Math.max(8, Math.min(window.innerHeight - menuRect.height - 8, clientY - menuRect.height));
+    contextMenuEl.style.left = `${left}px`;
+    contextMenuEl.style.top = `${top}px`;
+    reportInteractiveRects();
+  }
+
+  // ===== 鼠标交互：点击、拖拽、右键 =====
+  statusBubbleEl.addEventListener('click', () => {
+    closeMenu();
+    cardOpen = !cardOpen;
+    renderAll();
+  });
+
+  petStageEl.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY);
+  });
+
+  petStageEl.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    closeMenu();
+    dragging = true;
+    dragMoved = false;
+    dragStartScreenX = event.screenX;
+    dragStartScreenY = event.screenY;
+    petStageEl.setPointerCapture(event.pointerId);
+    reportInteractiveRects();
+  });
+
+  petStageEl.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const dx = event.screenX - dragStartScreenX;
+    const dy = event.screenY - dragStartScreenY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      dragMoved = true;
+      dragStartScreenX = event.screenX;
+      dragStartScreenY = event.screenY;
+      bridge.moveWindowBy(dx, dy);
+      syncAnimation();
+    }
+  });
+
+  petStageEl.addEventListener('pointerup', (event) => {
+    if (!dragging) return;
+    dragging = false;
+    try {
+      petStageEl.releasePointerCapture(event.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+    if (!dragMoved) {
+      if (state.config?.clickSoundEnabled !== false) {
+        clickAudio.currentTime = 0;
+        clickAudio.play().catch(() => {});
+      }
+      playAnimation(picker.forClick(), true);
+      if (state.pendingQueue.length > 0) {
+        cardOpen = !cardOpen;
+      }
+    }
+    renderAll();
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (menuOpen && !contextMenuEl.contains(event.target)) {
+      closeMenu();
+    }
+  });
+
+  // ===== 原生通知与托盘回调 =====
+  bridge.onNotificationClick((payload) => {
+    if (payload?.interactionId && state.pendingQueue.some((i) => i.id === payload.interactionId)) {
+      cardView.selectInteraction(payload.interactionId);
+      cardOpen = true;
+      renderAll();
+      return;
+    }
+    if (payload?.sessionId) {
+      void apiJson('/focus-session', 'POST', { sessionId: payload.sessionId });
+    } else {
+      void apiJson('/reveal', 'POST');
+    }
+  });
+
+  bridge.onTrayAction((payload) => {
+    if (payload?.action === 'open-card') {
+      cardOpen = true;
+      renderAll();
+    }
+  });
+
+  // ===== 初始化与长轮询循环 =====
+  async function bootstrap() {
+    const animRes = await apiJson('/animations');
+    if (animRes.ok && animRes.data) picker.loadCatalog(animRes.data);
+
+    const first = await apiJson('/state');
+    if (first.ok && first.data) {
+      handleIncomingSnapshot(first.data, true);
+    } else {
+      renderAll();
+    }
+
+    scheduleIdleRandom();
+
+    while (true) {
+      try {
+        const res = await apiJson(`/state?since=${state.counter}&timeout=9000`);
+        if (res.ok && res.data) {
+          handleIncomingSnapshot(res.data, false);
+        } else {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      } catch {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  }
+
+  void bootstrap();
+})();
