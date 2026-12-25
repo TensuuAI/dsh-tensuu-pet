@@ -1,5 +1,5 @@
 /**
- * 将 DSH 工具调用与 todo/write 折叠成简洁的工作进度气泡文案。
+ * 将 DSH 工具调用折叠成简洁的工作进度气泡文案。模型 todo/write 不进入气泡。
  *
  * 必须始终成立：不回显任意参数值（防泄漏密钥或隐私路径），输出长度 ≤ TASK_TEXT_MAX_CHARS。
  * @module @tensuuai/dsh-tensuu-pet/host/session/tool-detail
@@ -10,7 +10,7 @@ import { clipText } from '../../shared/notify.ts';
 /** 气泡进度文案最大码点数。 */
 export const TASK_TEXT_MAX_CHARS = 36;
 
-/** 不覆盖进度气泡的工具（已有专门状态档位或本身由 todo/write 处理）。 */
+/** 不覆盖进度气泡的工具（已有专门状态档位，或本身不产生人工待办）。 */
 const SILENT_TOOLS = new Set([
   'todo_write',
   'ask_user_question',
@@ -147,21 +147,4 @@ export function summarizeToolCall(event: Record<string, unknown>): string | null
     default:
       return '正在执行工具步骤…';
   }
-}
-
-/** 从 `todo/write` 事件提取当前进行中（最后一个 in_progress）或下一个待办项文案。 */
-export function currentTodoTask(event: Record<string, unknown>): string | null {
-  const todos = (event.data as { todos?: unknown } | undefined)?.todos;
-  if (!Array.isArray(todos)) return null;
-  let active: string | null = null;
-  let firstPending: string | null = null;
-  for (const item of todos) {
-    const entry = item as { status?: unknown; content?: unknown } | null;
-    const text = typeof entry?.content === 'string' ? entry.content.trim() : '';
-    if (!text) continue;
-    if (entry?.status === 'in_progress') active = text;
-    else if (entry?.status === 'pending' && firstPending === null) firstPending = text;
-  }
-  const picked = active ?? firstPending;
-  return picked ? clipText(picked, TASK_TEXT_MAX_CHARS) : null;
 }

@@ -20,6 +20,8 @@ interface RootRecord {
   title: string | null;
   transient: WorkStatusState;
   task: string | null;
+  /** 最近一次工具进度；人工待办展示期间先记下，待办结束后再回到气泡。 */
+  progressTask: string | null;
   generation: number;
   notifiedGeneration: number;
   reactivated: boolean;
@@ -140,10 +142,13 @@ export class RootWorkflowStore {
       root.transient = 'waiting';
       if (task) root.task = task;
       this.withdrawUnread(root);
-    } else if (!this.isLive(root) && root.outcome) {
-      this.armSettle(root);
-    } else if (!waiting && root.transient === 'waiting') {
-      root.transient = this.isLive(root) ? 'working' : 'result';
+    } else {
+      root.task = root.progressTask;
+      if (!this.isLive(root) && root.outcome) {
+        this.armSettle(root);
+      } else if (root.transient === 'waiting') {
+        root.transient = this.isLive(root) ? 'working' : 'result';
+      }
     }
     this.bump(root);
   }
@@ -202,6 +207,11 @@ export class RootWorkflowStore {
   addInflight(rootId: string, actorId: string, title?: string | null, task?: string | null): void {
     const root = this.ensure(rootId, title);
     root.inflight.set(actorId, (root.inflight.get(actorId) ?? 0) + 1);
+    if (task !== undefined) root.progressTask = task;
+    if (root.waiting) {
+      this.bump(root);
+      return;
+    }
     this.noteActivity(root, 'working', task ?? root.task);
   }
 
@@ -212,6 +222,12 @@ export class RootWorkflowStore {
     const next = (root.inflight.get(actorId) ?? 1) - 1;
     if (next <= 0) root.inflight.delete(actorId);
     else root.inflight.set(actorId, next);
+    if (task !== undefined) root.progressTask = task;
+    else if (this.inflightTotal(root) === 0) root.progressTask = null;
+    if (root.waiting) {
+      this.bump(root);
+      return;
+    }
     root.transient = this.inflightTotal(root) > 0 ? 'working' : 'result';
     if (task !== undefined) root.task = task;
     this.afterLivenessChange(root);
@@ -320,6 +336,7 @@ export class RootWorkflowStore {
       title: title ?? null,
       transient: 'thinking',
       task: null,
+      progressTask: null,
       generation: 1,
       notifiedGeneration: 0,
       reactivated: false,
@@ -377,8 +394,16 @@ export class RootWorkflowStore {
       root.reactivated = true;
     }
     root.holdRunning = true;
+    if (root.waiting) {
+      root.transient = 'waiting';
+      this.bump(root);
+      return;
+    }
     root.transient = transient;
-    if (task !== undefined) root.task = task;
+    if (task !== undefined) {
+      root.task = task;
+      root.progressTask = task;
+    }
     this.bump(root);
   }
 

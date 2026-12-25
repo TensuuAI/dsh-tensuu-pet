@@ -59,6 +59,18 @@ describe('RootWorkflowStore', () => {
     assert.equal(store.snapshot().completedUnreadCount, 0);
   });
 
+  it('does not let tool progress replace a waiting human todo', () => {
+    const store = new RootWorkflowStore({ settleMs: 10_000 });
+    store.openTurn('wait', 'wait', '提问');
+    store.setWaiting('wait', true, '提问', '方案确认：继续吗？');
+    store.addInflight('wait', 'wait', '提问', '读取 readme.md');
+    assert.equal(store.snapshot().state, 'waiting');
+    assert.equal(store.snapshot().task, '方案确认：继续吗？');
+    store.setWaiting('wait', false, '提问');
+    assert.equal(store.snapshot().task, '读取 readme.md');
+    store.dispose();
+  });
+
   it('reverts subagent error flash after the flash window', async () => {
     const store = new RootWorkflowStore({ settleMs: 10_000, flashMs: 25 });
     store.openTurn('flash', 'flash', '闪示');

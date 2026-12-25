@@ -16,6 +16,7 @@ import { ConfigStore } from './host/config-store.ts';
 import { resolveHostLogger, type HostContext, type HostLogger } from './host/context.ts';
 import { DesktopPetLauncher } from './host/desktop/launcher.ts';
 import { registerApprovalBridge } from './host/interaction/approval-bridge.ts';
+import { humanTodoBubbleText, latestPendingInteraction } from './host/interaction/human-todo-text.ts';
 import { InteractionQueue } from './host/interaction/queue.ts';
 import { registerQuestionsBridge } from './host/interaction/questions-bridge.ts';
 import { PACKAGE_ROOT, userConfigPath } from './host/paths.ts';
@@ -189,26 +190,17 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
         }
       }
       for (const item of pending) {
-        workflow.setWaiting(
-          item.sessionId,
-          true,
-          item.sessionTitle,
-          item.kind === 'approval' ? `等待批准：${item.toolName}` : '等待你回答问题',
-        );
+        workflow.setWaiting(item.sessionId, true, item.sessionTitle, humanTodoBubbleText(item));
       }
       const next = workflow.snapshot();
-      if (pending.length > 0) {
-        const top = pending[0];
-        const taskText =
-          top?.kind === 'approval'
-            ? `等待批准：${top.toolName}`
-            : top?.questions?.[0]?.header || top?.questions?.[0]?.question || '等待你回答问题';
+      const latest = latestPendingInteraction(pending);
+      if (latest) {
         stateHub.publishWorkStatus({
           ...next,
           state: 'waiting',
-          task: taskText,
-          sessionId: top?.sessionId ?? next.sessionId,
-          sessionTitle: top?.sessionTitle ?? next.sessionTitle,
+          task: humanTodoBubbleText(latest),
+          sessionId: latest.sessionId ?? next.sessionId,
+          sessionTitle: latest.sessionTitle ?? next.sessionTitle,
           waitingCount: Math.max(next.waitingCount, pendingIds.size),
           updatedAtMs: Date.now(),
         });

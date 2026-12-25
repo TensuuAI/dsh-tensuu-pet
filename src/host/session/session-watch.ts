@@ -18,7 +18,7 @@ import {
 } from './filters.ts';
 import { RootWorkflowStore, type RootSettledEvent } from './root-workflow-store.ts';
 import { isSubagentSession, SessionTree, sessionMetaOf } from './session-tree.ts';
-import { currentTodoTask, summarizeToolCall } from './tool-detail.ts';
+import { summarizeToolCall } from './tool-detail.ts';
 import { isRealUserMessage, isRelayOrSystemUserMessage, isScheduleUserMessage } from './user-message.ts';
 
 /** 会话事件观察器依赖。 */
@@ -79,7 +79,6 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
 
   const tree = new SessionTree();
   const silentRoots = new Set<string>();
-  const lastTodoByRoot = new Map<string, string | null>();
   const pendingAskCalls = new Map<string, Map<string, readonly AskUserQuestionItem[]>>();
   const inflightKeys = new Map<string, Set<string>>();
 
@@ -133,8 +132,6 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
         silentRoots.delete(rootId);
         workflow.noteRealUserTurn(rootId, title);
         workflow.openTurn(rootId, actorId, title);
-        const todo = lastTodoByRoot.get(rootId);
-        if (todo) workflow.markRunning(rootId, title, 'thinking', todo);
         onWorkStatusChange();
         return;
       }
@@ -151,7 +148,6 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     }
 
     if (type === 'turn/start') {
-      if (actorId === rootId) lastTodoByRoot.delete(rootId);
       workflow.openTurn(rootId, actorId, title);
       onWorkStatusChange();
       return;
@@ -165,11 +161,8 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
       return;
     }
 
-    if (type === 'todo/write' && !child) {
-      const task = currentTodoTask(event);
-      lastTodoByRoot.set(rootId, task);
-      workflow.markRunning(rootId, title, 'thinking', task);
-      onWorkStatusChange();
+    if (type === 'todo/write') {
+      // 模型任务清单只是处理中事件，不写入气泡，也不覆盖人工待办。
       return;
     }
 
@@ -221,7 +214,7 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
         }
         inflightKeys.get(actorId)?.delete(callId);
       }
-      workflow.removeInflight(rootId, actorId, lastTodoByRoot.get(rootId) ?? null);
+      workflow.removeInflight(rootId, actorId, null);
       onWorkStatusChange();
       return;
     }

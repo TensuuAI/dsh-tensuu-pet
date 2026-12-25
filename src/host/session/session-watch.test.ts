@@ -264,7 +264,7 @@ describe('SessionWatch & ToolDetail', () => {
     assert.deepEqual(h.settledCalls, [{ sessionId: 's-q', callId: 'call-1' }]);
   });
 
-  it('shows the current session todo when no tool is running', () => {
+  it('does not put model todo/write text on the bubble', () => {
     const h = makeWatchHarness();
     const session: HostSessionLike = { header: { id: 'todo-1', title: '整理待办' } };
     h.emit(session, { type: 'turn/start', seq: 1 });
@@ -279,7 +279,7 @@ describe('SessionWatch & ToolDetail', () => {
         ],
       },
     });
-    assert.equal(h.workflow.snapshot().task, '核对发布说明');
+    assert.equal(h.workflow.snapshot().task, null);
 
     h.emit(session, {
       type: 'tool/call',
@@ -289,6 +289,34 @@ describe('SessionWatch & ToolDetail', () => {
     assert.equal(h.workflow.snapshot().task, '读取 readme.md');
 
     h.emit(session, { type: 'tool/result', seq: 5, data: { callId: 'c-todo' } });
-    assert.equal(h.workflow.snapshot().task, '核对发布说明');
+    assert.equal(h.workflow.snapshot().task, null);
+  });
+
+  it('keeps a human question on the bubble across todo/write and tool progress', () => {
+    const h = makeWatchHarness();
+    const session: HostSessionLike = { header: { id: 'todo-q', title: '确认' } };
+    h.emit(session, { type: 'turn/start', seq: 1 });
+    h.emit(session, {
+      type: 'tool/call',
+      seq: 2,
+      data: {
+        name: 'ask_user_question',
+        callId: 'q-1',
+        arguments: JSON.stringify({ questions: [{ id: 'q1', question: '继续吗？' }] }),
+      },
+    });
+    assert.equal(h.workflow.snapshot().task, '等待你回答问题');
+    h.emit(session, {
+      type: 'todo/write',
+      seq: 3,
+      data: { todos: [{ status: 'in_progress', content: '核对发布说明' }] },
+    });
+    h.emit(session, {
+      type: 'tool/call',
+      seq: 4,
+      data: { name: 'read', callId: 'c-todo', arguments: '{"path":"/a/readme.md"}' },
+    });
+    assert.equal(h.workflow.snapshot().state, 'waiting');
+    assert.equal(h.workflow.snapshot().task, '等待你回答问题');
   });
 });
