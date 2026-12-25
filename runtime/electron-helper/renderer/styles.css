@@ -621,6 +621,11 @@ body {
   filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.34));
 }
 
+/* 拖拽素材会把人物抬离地面；固定下移，让悬停时的脚底回到待机水平线。 */
+.pet-video.is-drag-aligned {
+  transform: translateX(-50%) translateY(var(--drag-align-y, 0px));
+}
+
 .attention-ring {
   position: absolute;
   inset: -4px;

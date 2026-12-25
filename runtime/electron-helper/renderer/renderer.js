@@ -88,11 +88,33 @@
     });
   }
 
+  /** 拖拽素材悬停段脚底相对待机大约上移 32 源像素；按当前显示宽度换成 CSS 下移量。 */
+  const DRAG_FOOT_ALIGN_SOURCE_PX = 32;
+  const DRAG_SOURCE_WIDTH_PX = 640;
+
+  function currentSizePx() {
+    const cfg = state.config || {};
+    return Math.min(640, Math.max(180, Number(cfg.sizePx) || 340));
+  }
+
+  function syncDragAlign() {
+    const align = dragging && dragMoved;
+    petVideoEl.classList.toggle('is-drag-aligned', align);
+    if (!align) {
+      petVideoEl.style.removeProperty('--drag-align-y');
+      return;
+    }
+    const offsetPx = Math.round((DRAG_FOOT_ALIGN_SOURCE_PX * currentSizePx()) / DRAG_SOURCE_WIDTH_PX);
+    petVideoEl.style.setProperty('--drag-align-y', `${offsetPx}px`);
+  }
+
   function syncAnimation() {
     if (dragging) {
       playAnimation(picker.forDrag(), false);
+      syncDragAlign();
       return;
     }
+    syncDragAlign();
     if (oneShotAnimation) return;
     const desired = picker.forWorkState(state.workStatus?.state || null);
     playAnimation(desired, false);
@@ -197,14 +219,14 @@
   });
 
   function renderConfigVisuals() {
-    const cfg = state.config || {};
-    const sizePx = Math.min(640, Math.max(180, Number(cfg.sizePx) || 340));
+    const sizePx = currentSizePx();
     const scale = sizePx / 340;
     petStageEl.classList.remove('size-small', 'size-medium', 'size-large');
     petStageEl.classList.add(sizeClassOf(sizePx));
     petStageEl.style.setProperty('--video-width', `${sizePx}px`);
     petStageEl.style.width = `${Math.round(142 * scale)}px`;
     petStageEl.style.height = `${Math.round(148 * scale)}px`;
+    syncDragAlign();
   }
 
   function renderBubbleAndBadges() {
