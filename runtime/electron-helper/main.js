@@ -446,6 +446,8 @@ async function bootDesktopPet() {
 app.whenReady().then(async () => {
   instanceLock = createSingleInstance({ lockDir: app.getPath('userData') });
   if (instanceLock.tryAcquire() !== 'primary') {
+    // 待命进程不会建窗，必须先告诉宿主握手已完成，否则 15 秒后会被当成启动失败并反复拉起。
+    process.stdout.write(`TENSUU_WINDOW:${JSON.stringify({ standby: true, visible: false, loaded: false })}\n`);
     standbyTimer = setInterval(() => {
       if (shuttingDown || !instanceLock) return;
       if (instanceLock.tryAcquire() === 'primary') {

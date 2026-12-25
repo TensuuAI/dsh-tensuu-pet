@@ -130,6 +130,11 @@ export class HelperChild {
             const state = JSON.parse(line.slice('TENSUU_WINDOW:'.length));
             this.loaded = state.loaded === true;
             this.visible = state.visible === true && this.loaded;
+            if (state.standby === true) {
+              clearTimeout(this.deadline);
+              this.logger.info?.('[tensuu-pet] 桌宠 helper 正在待命，等待单实例锁');
+              return;
+            }
             if (this.visible && this.port !== null) clearTimeout(this.deadline);
             this.logger.info?.(`[tensuu-pet] ${line}`);
           } catch {
