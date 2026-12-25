@@ -68,8 +68,8 @@
 
 - **模型提问桌面直答（`ask_user_question`）**：与 DSH 主界面并发监听 `user-questions/request`，支持单选、多选、自定义输入、多题批次、`plan-review` 方案详情与高风险确认；支持无 Web 在线时独立兜底、自动延长阻塞超时（`holdTimeout`），以及超时转入 `continued` 后的补答（`ctx.userQuestions.answer`）。默认采用**非打扰模式**（`autoExpandCard: false`：闪烁提醒环 + 红点角标，点击气泡或桌宠展开卡片）。
 - **工具权限桌面直批（`approval/request`）**：并发接管工具权限审批请求，Web 离线时自动由桌宠接力，在浮卡内一键「批准本次（`allowed-once`）」或「拒绝（`rejected`）」，状态气泡仅显示工具名与摘要，不泄露敏感参数。
-- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡。工作流待办只包括需要人工介入的事项：会话提问、权限审批、`plan-review` 方案确认、超时后的续答，以及 CUA 高风险确认。底部气泡始终显示最新一条未处理人工待办，直到该项被处理；工具执行摘要和整树静止后的 4 秒宽限都不会清掉或盖住它。模型 `todo/write` 任务清单不是工作流待办，不会出现在气泡里。没有未处理人工待办时，气泡回到思考、工具摘要、完成或出错等正常状态文案。工作状态动画会循环播放，偶发停在最后一帧或加载失败时会自动续播或重新同步。空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，也支持安静空闲（只播待机呼吸）。
-- **桌面存在感与可靠性**：同一会话只保留最新一条系统通知；非终态工作状态若长时间没有新事件会自动回收；同一台机器只显示一只桌宠。宿主启动 helper 后会等待通信握手与窗口显示；单实例待命进程会保持存活，主实例退出后接管建窗。右键菜单和系统托盘可开关全屏隐藏、窗口置顶、安静空闲。
+- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡。工作流待办只包括需要人工介入的事项：会话提问、权限审批、`plan-review` 方案确认、超时后的续答，以及 CUA 高风险确认。底部气泡始终显示最新一条未处理人工待办，直到该项被处理；工具执行摘要和整树静止后的 4 秒宽限都不会清掉或盖住它。模型 `todo/write` 任务清单不是工作流待办，不会出现在气泡里。没有未处理人工待办时，气泡回到思考、工具摘要、完成或出错等正常状态文案。工作状态动画会循环播放，偶发停在最后一帧或加载失败时会自动续播或重新同步。空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，也可关闭空闲随机动作，只循环待机动作。
+- **桌面存在感与可靠性**：同一会话只保留最新一条系统通知；非终态工作状态若长时间没有新事件会自动回收；同一台机器只显示一只桌宠。宿主启动 helper 后会等待通信握手与窗口显示；单实例待命进程会保持存活，主实例退出后接管建窗。右键菜单和系统托盘可开关全屏隐藏、窗口置顶。
 - **多会话并发待办队列**：多个会话同时等待提问、审批、方案确认、续答或高风险确认时，在桌宠与气泡上展示待办总数红点，并在卡片顶部提供多会话标签切换，逐一处理清空。
 - **统一根会话工作流与四类角标**：子代理和嵌套子代理归到可见根会话；`side` / `rewind` 保持独立。父回合结束但子任务仍在跑时，根会话继续显示「处理中」，不会提前报「已完成」。整棵树静止后再等 **4 秒**，才进入「已完成」或「有异常」并发送一次通知。打开对应会话、聚焦查看，或收到真人用户消息后，未读会清掉。子代理异常只让「处理中」短暂闪红，不记入「有异常」，也不发完成/失败通知。气泡上方叠放四类计数：`待处理` / `已完成` / `有异常` / `处理中`。打开工作卡片时角标会隐藏，避免挡住关闭按钮。
 - **角标与状态气泡对齐（`badgeAlign`）**：`right`（默认）保持当前靠右落点；`center` 对齐人物动画水平中线；`left` 把居右位置沿同一中线镜像。思考、执行、完成、出错、等待批准等状态气泡与四类角标一起移动。
@@ -129,8 +129,8 @@
       <sub>模型 <code>todo/write</code> 清单不是工作流待办，气泡保持「思考中…」</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pet-context-menu.png" width="280" alt="右键菜单中的安静空闲、置顶与全屏隐藏" /><br />
-      <sub>右键菜单可切换安静空闲、窗口置顶和全屏时隐藏</sub>
+      <img src="docs/images/pet-context-menu.png" width="280" alt="右键菜单中的空闲随机动作、置顶与全屏隐藏" /><br />
+      <sub>右键菜单可切换空闲随机动作、窗口置顶和全屏时隐藏</sub>
     </td>
   </tr>
 </table>
@@ -220,10 +220,12 @@ DSH 设置页中的「天枢桌宠」按分组卡片展示：
 
 - **运行状态**：当前状态，以及显示桌宠、重置位置、重启桌宠、切换交互卡片
 - **外观与窗口**：尺寸滑动条、百分比输入、`小` / `中` / `大` 预设、角标对齐（居左 / 居中 / 居右），以及置顶、全屏隐藏、系统托盘
-- **提醒与互动**：自动弹卡、系统通知、点击音效、静默定时自动化回合
-- **空闲动画**：随机动作、安静空闲、动作间隔
+- **提醒与互动**：自动弹卡、系统通知、点击音效、忽略定时任务回合
+- **空闲动画**：随机动作、动作间隔
 
 尺寸以 `sizePx` 落盘：默认 `340px` 对应 `100%`，可调范围 `180–640px`（`53%–188%`）。预设分别为 `260` / `340` / `440`。修改会立即局部写回，右键菜单或托盘改动后设置面板会自动刷新；`trayEnabled` 可在运行中创建或销毁托盘图标。
+
+卡片或右键菜单打开时，点击面板外的空白区域会收起面板；该次点击由桌宠消费，不会传给下层应用。
 
 ### 配置项
 
@@ -235,13 +237,12 @@ DSH 设置页中的「天枢桌宠」按分组卡片展示：
 | `autoExpandCard`           | `false` | 新提问或审批到达时是否自动展开卡片                   |
 | `notificationsEnabled`     | `true`  | 是否发送系统通知；同一会话只保留最新一条             |
 | `clickSoundEnabled`        | `true`  | 点击桌宠时是否播放内置音效                           |
-| `idleRandomAnimations`     | `true`  | 空闲时是否随机轮播动作                               |
+| `idleRandomAnimations`     | `true`  | 空闲时是否随机轮播轻松小动作；关闭后只循环待机动作   |
 | `idleAnimationIntervalSec` | `18`    | 空闲随机动作间隔秒数，范围 8–300                     |
-| `idleQuietMode`            | `false` | 开启后只播待机呼吸，不随机插播                       |
 | `alwaysOnTop`              | `true`  | 是否始终置顶；关闭后普通窗口可以盖住桌宠             |
 | `hideOnFullscreen`         | `true`  | 前台窗口全屏时是否自动隐藏桌宠                       |
 | `trayEnabled`              | `true`  | 是否显示系统托盘；可在运行中开关                     |
-| `automationSilent`         | `false` | 是否静默定时自动化回合                               |
+| `automationSilent`         | `false` | 是否忽略定时任务触发的回合                           |
 
 下列字段仍会写入配置文件，但当前设置面板不展示，运行时也尚未接线：`petName`、`corner`、`marginXPx`、`marginYPx`、`confineToScreen`、`revealScheme`。
 
@@ -260,8 +261,11 @@ DSH 设置页中的「天枢桌宠」按分组卡片展示：
 ├── runtime/electron-helper/     # 独立 Electron 透明置顶窗口、dsh-pet:// Range 协议、系统托盘与玻璃拟态卡片 UI
 ├── assets/                      # 115 份透明 WebM 动画、通知图标、点击音效与插件 Logo
 ├── locale/                      # DSH 市场中英文元数据（zh.json / en.json）
-├── docs/images/                 # README 展示用实机截图、角色三视图与核心预览 GIF（不打入 npm 包）
+├── docs/                          # README 展示图与开发规范文档（不打入 npm 包）
+│   ├── images/                    # 实机截图、角色三视图与核心预览 GIF
+│   └── cordis-optional-service-access.md  # Cordis 可选服务读取规范与缺陷修复记录
 ├── scripts/prepack-check.mjs    # 发包前产物与 115 份 WebM 完整性校验
+├── scripts/verify-cordis-optional-services.mjs  # 真实 Cordis Context 集成验证（npm test 门禁）
 └── cordis.patch.yml             # DSH 插件声明补丁
 ```
 
@@ -274,7 +278,11 @@ npm install
 npm run verify
 ```
 
-`npm run verify` 会依次执行构建（`tsdown` + `tsc -p tsconfig.types.json`）、TypeScript 类型检查（`tsc --noEmit`）、ESLint、Prettier 格式校验、`node:test` 单元测试与契约测试、以及 `prepack-check` 发包资产自检。
+`npm run verify` 会依次执行构建（`tsdown` + `tsc -p tsconfig.types.json`）、TypeScript 类型检查（`tsc --noEmit`）、ESLint、Prettier 格式校验、`node:test` 单元测试、契约测试与 Cordis 可选服务集成验证，以及 `prepack-check` 发包资产自检。
+
+### 宿主编码规范：Cordis 可选服务读取
+
+插件保持 `inject: []`（不与宿主服务建立硬依赖）。Cordis Context 代理对未注入服务的**属性读取**直接抛错（`cannot get property "…" without inject`），可选链 `ctx.sessions?.get?.(...)` 在这一步已经抛出，运行时不起保护作用。所有宿主侧可选服务一律经 `resolveHostService(ctx, '<name>')`（`src/host/context.ts`，内部走 `ctx.get`，查不到返回 `undefined`）读取；`ctx.effect` / `ctx.on` / `ctx.logger` 等插件自身生命周期成员不受此限制。该语义由真实 Cordis Context 集成验证固定（`scripts/verify-cordis-optional-services.mjs`，经 `npm test` 门禁执行）：插件 fiber 内未注入服务属性直读抛错、`resolveHostService` 查不到返回 `undefined`，提问与审批瀑布流在宿主服务缺失和就绪两种形态下均正常收敛。问题模式、修复记录与排查要点见 [docs/cordis-optional-service-access.md](docs/cordis-optional-service-access.md)。
 
 ---
 

@@ -69,7 +69,7 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 - **Direct Answer for Model Questions (`ask_user_question`)**: Intercepts `user-questions/request` in parallel with the DSH Web UI, supporting single-select, multi-select, custom free-text input, multi-question batches, `plan-review` details, and high-risk confirmations. Works even when DSH Web is offline (`NO_PROVIDER` fallback), extends blocking timeouts automatically (`holdTimeout`), and supports late answers for timed-out `continued` questions via `ctx.userQuestions.answer`. Defaults to non-intrusive mode (`autoExpandCard: false`: pulsing ring + badge count, click to expand).
 - **Direct Tool Permission Approval (`approval/request`)**: Races alongside the DSH Web UI (and takes over gracefully when Web returns `unavailable`), allowing one-click `allowed-once` or `rejected` decisions from the desktop card while keeping sensitive tool arguments out of the status bubble.
 - **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. A workflow todo is only an item that needs a person: a session question, a tool approval, a `plan-review` confirmation, a continued question after timeout, or a CUA high-risk confirmation. The bottom bubble always shows the latest unresolved human todo and keeps it until that item is handled; a tool summary or the 4s idle settle does not clear or cover it. The model's `todo/write` checklist is not a workflow todo and is not shown in the bubble. After every human todo is handled, the bubble returns to normal status text such as thinking, a tool summary, done, or error. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
-- **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. After launch, the host waits for the helper handshake and a visible window; a standby helper stays alive and re-enters the handshake timer when it takes over. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
+- **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. After launch, the host waits for the helper handshake and a visible window; a standby helper stays alive and re-enters the handshake timer when it takes over. The context menu and tray can toggle hide-on-fullscreen and always-on-top.
 - **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions, approvals, plan reviews, continued questions, or high-risk confirmations.
 - **Unified Root-Session Workflow & Four Stacked Badges**: Subagent and nested-subagent events roll up to the visible root; `side` and `rewind` stay separate. If a parent turn ends while a child is still running, the root stays **Running** and does not announce completion early. After the whole tree is idle, a **4s** settle window must pass before the root becomes **Done** or **Error** and sends one notification. Opening or focusing that session, or receiving a real user message, clears unread. A subagent error only flashes **Running** briefly; it does not create an **Error** unread or a completion/error alert. Four counters stack above the bubble: `Waiting` / `Done` / `Error` / `Running` (`待处理` / `已完成` / `有异常` / `处理中`). Opening the work card hides the badges so they do not cover the close button.
 - **Badge and Status-Bubble Alignment (`badgeAlign`)**: `right` (default) keeps the current right-side placement; `center` aligns to the character animation midline; `left` mirrors the right placement across that same midline. Thinking, working, completed, error, and waiting-approval bubbles move together with the four badges.
@@ -129,8 +129,8 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
       <sub>The model's <code>todo/write</code> checklist is not a workflow todo; the bubble stays on thinking</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pet-context-menu.png" width="280" alt="Context menu toggles for quiet idle, always-on-top, and hide-on-fullscreen" /><br />
-      <sub>The context menu can toggle quiet idle, always-on-top, and hide-on-fullscreen</sub>
+      <img src="docs/images/pet-context-menu.png" width="280" alt="Context menu toggles for random idle actions, always-on-top, and hide-on-fullscreen" /><br />
+      <sub>The context menu can toggle random idle actions, always-on-top, and hide-on-fullscreen</sub>
     </td>
   </tr>
 </table>
@@ -220,10 +220,12 @@ The DSH settings page section **Tensuu Pet** is grouped into cards:
 
 - **Status**: current state, plus Show pet, Reset position, Restart pet, and Toggle work card
 - **Appearance and window**: size slider, percentage input, `Small` / `Medium` / `Large` presets, badge alignment (`Left` / `Center` / `Right`), always-on-top, hide-on-fullscreen, and system tray
-- **Alerts and interaction**: auto-open cards, system notifications, click sound, and silence scheduled automation
-- **Idle animation**: random idle actions, quiet idle, and idle interval
+- **Alerts and interaction**: auto-open cards, system notifications, click sound, and ignore scheduled turns
+- **Idle animation**: random idle actions and idle interval
 
 Size is persisted as `sizePx`: the default `340px` is `100%`, and the adjustable range is `180–640px` (`53%–188%`). The presets are `260` / `340` / `440`. Changes write back immediately as a partial patch; the panel refreshes after context-menu or tray edits; `trayEnabled` can create or destroy the tray icon at runtime.
+
+While a card or the context menu is open, clicking blank space outside the panel collapses it; that click is consumed by the pet and is not forwarded to the application underneath.
 
 ### Configuration
 
@@ -235,13 +237,12 @@ Size is persisted as `sizePx`: the default `340px` is `100%`, and the adjustable
 | `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
 | `notificationsEnabled`     | `true`  | Whether to send system notifications; each session keeps only the latest one |
 | `clickSoundEnabled`        | `true`  | Whether clicking the pet plays the built-in sound                            |
-| `idleRandomAnimations`     | `true`  | Whether idle time randomly plays animations                                  |
+| `idleRandomAnimations`     | `true`  | Whether idle time plays random light animations; off loops the idle action   |
 | `idleAnimationIntervalSec` | `18`    | Idle animation interval in seconds, from 8 to 300                            |
-| `idleQuietMode`            | `false` | When enabled, idle playback only uses the breathing loop                     |
 | `alwaysOnTop`              | `true`  | Whether the pet stays above other windows                                    |
 | `hideOnFullscreen`         | `true`  | Whether to hide the pet while the foreground window is fullscreen            |
 | `trayEnabled`              | `true`  | Whether to show the system tray icon; can be toggled at runtime              |
-| `automationSilent`         | `false` | Whether scheduled automation turns stay silent                               |
+| `automationSilent`         | `false` | Whether turns triggered by scheduled tasks are ignored                       |
 
 These persisted fields are not shown in the settings panel and are not wired at runtime yet: `petName`, `corner`, `marginXPx`, `marginYPx`, `confineToScreen`, `revealScheme`.
 
@@ -260,8 +261,11 @@ Fullscreen detection limits: Windows reads the foreground window rectangle. Linu
 ├── runtime/electron-helper/     # Transparent always-on-top Electron window, dsh-pet:// Range server, tray & card UI
 ├── assets/                      # 115 transparent WebM animations, notify icons, click sound, logo
 ├── locale/                      # DSH marketplace metadata (zh.json / en.json)
-├── docs/images/                 # README screenshots, character sheet & core GIF previews (excluded from npm tarball)
+├── docs/                        # README screenshots & development notes (excluded from npm tarball)
+│   ├── images/                    # Live screenshots, character sheet & core GIF previews
+│   └── cordis-optional-service-access.md  # Cordis optional service access rules and fix record
 ├── scripts/prepack-check.mjs    # Prepack manifest & 115-WebM asset integrity check
+├── scripts/verify-cordis-optional-services.mjs  # Real Cordis Context integration checks (npm test gate)
 └── cordis.patch.yml             # DSH Cordis bundle patch
 ```
 
@@ -274,7 +278,11 @@ npm install
 npm run verify
 ```
 
-`npm run verify` runs the build (`tsdown` + `tsc -p tsconfig.types.json`), TypeScript typecheck (`tsc --noEmit`), ESLint, Prettier check, `node:test` unit/contract tests, and `prepack-check` asset validation.
+`npm run verify` runs the build (`tsdown` + `tsc -p tsconfig.types.json`), TypeScript typecheck (`tsc --noEmit`), ESLint, Prettier check, `node:test` unit tests, contract tests, and the real-Cordis optional-service integration checks, followed by `prepack-check` asset validation.
+
+### Host coding rule: reading optional Cordis services
+
+The plugin keeps `inject: []` (no hard dependency on host services). The Cordis Context proxy throws on a bare **property read** of an un-injected service (`cannot get property "…" without inject`); the optional chain `ctx.sessions?.get?.(...)` already throws at the property access, so it provides no runtime protection. All host-side optional services must be read through `resolveHostService(ctx, '<name>')` (`src/host/context.ts`, which goes through `ctx.get` and returns `undefined` when the service is absent); plugin lifecycle members such as `ctx.effect` / `ctx.on` / `ctx.logger` are not affected. The semantics are pinned by integration checks against a real Cordis Context (`scripts/verify-cordis-optional-services.mjs`, executed by the `npm test` gate): a bare property read of an un-injected service throws inside the plugin fiber, `resolveHostService` returns `undefined` when absent, and the question/approval waterfalls settle correctly both with and without the host services. See [docs/cordis-optional-service-access.md](docs/cordis-optional-service-access.md) for the problem pattern, fix record, and triage steps.
 
 ---
 
