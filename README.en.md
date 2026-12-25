@@ -9,6 +9,8 @@
   &nbsp;·&nbsp;
   <a href="#screenshots">Screenshots</a>
   &nbsp;·&nbsp;
+  <a href="#settings-panel">Settings</a>
+  &nbsp;·&nbsp;
   <a href="#work-status--animation-previews">Previews</a>
   &nbsp;·&nbsp;
   <a href="#install">Install</a>
@@ -67,7 +69,7 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 - **Direct Answer for Model Questions (`ask_user_question`)**: Intercepts `user-questions/request` in parallel with the DSH Web UI, supporting single-select, multi-select, custom free-text input, multi-question batches, `plan-review` details, and high-risk confirmations. Works even when DSH Web is offline (`NO_PROVIDER` fallback), extends blocking timeouts automatically (`holdTimeout`), and supports late answers for timed-out `continued` questions via `ctx.userQuestions.answer`. Defaults to non-intrusive mode (`autoExpandCard: false`: pulsing ring + badge count, click to expand).
 - **Direct Tool Permission Approval (`approval/request`)**: Races alongside the DSH Web UI (and takes over gracefully when Web returns `unavailable`), allowing one-click `allowed-once` or `rejected` decisions from the desktop card while keeping sensitive tool arguments out of the status bubble.
 - **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. When no tool is running, the bubble shows the current session todo; while a tool is running it switches to a secret-safe tool summary, then returns to the todo. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
-- **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
+- **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. After launch, the host waits for the helper handshake and a visible window; a standby helper stays alive and re-enters the handshake timer when it takes over. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
 - **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions or approvals.
 - **Native OS Notifications & One-Click Session Jump**: Sends native notifications on questions, approvals, completion, errors, and truncation; pairs with a tiny zero-DOM client bridge (`lib/client.js`) so clicking "Jump to session" or a notification brings DSH forward and opens the originating session.
 
@@ -121,6 +123,21 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
   </tr>
 </table>
 
+**Settings Panel**
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-settings-light.png" width="420" alt="Tensuu Pet settings panel in the light theme" /><br />
+      <sub>Light theme: grouped cards, size slider, and percentage input</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-settings-dark.png" width="420" alt="Tensuu Pet settings panel in the dark theme" /><br />
+      <sub>Dark theme: the same panel follows the host theme</sub>
+    </td>
+  </tr>
+</table>
+
 **Character Turnaround Sheet**
 
 <p align="center">
@@ -145,25 +162,40 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 
 ### Compatibility
 
-- **Operating Systems**: Windows, Linux, and macOS. Automatically discovers or downloads Electron for the transparent desktop window on first run.
+- **Operating Systems**: Windows, Linux, and macOS. On first launch the plugin looks for a runtime under `$DSH_HOME/electron`; if it is missing or incomplete, it downloads Electron `45.5.0`, verifies the platform SHA-256, and uses a local exclusive port lock so concurrent installs do not collide. An existing binary can also be selected with the absolute-path environment variable `DSH_TENSUU_PET_ELECTRON`.
+- **Handshake & Single Instance**: The helper must finish the communication handshake and show a window within the startup deadlines. A standby helper stays alive, and taking over re-arms the handshake timer. The settings page can send show, reset-position, and toggle-card actions over stdin.
 - **Headless Environments**: Automatically detects Linux headless sessions (missing `DISPLAY` / `WAYLAND_DISPLAY`) and skips launching the desktop window without affecting the DSH host.
 - **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. The DSH settings page, pet context menu, and system tray can all change the live options, and the three surfaces stay in sync.
+
+### Settings Panel
+
+The DSH settings page section **Tensuu Pet** is grouped into cards:
+
+- **Status**: current state, plus Show pet, Reset position, Restart pet, and Toggle work card
+- **Appearance and window**: size slider, percentage input, `Small` / `Medium` / `Large` presets, always-on-top, hide-on-fullscreen, and system tray
+- **Alerts and interaction**: auto-open cards, system notifications, click sound, and silence scheduled automation
+- **Idle animation**: random idle actions, quiet idle, and idle interval
+
+Size is persisted as `sizePx`: the default `340px` is `100%`, and the adjustable range is `180–640px` (`53%–188%`). The presets are `260` / `340` / `440`. Changes write back immediately as a partial patch; the panel refreshes after context-menu or tray edits; `trayEnabled` can create or destroy the tray icon at runtime.
 
 ### Configuration
 
 | Field                      | Default | Meaning                                                                      |
 | -------------------------- | ------- | ---------------------------------------------------------------------------- |
 | `enabled`                  | `true`  | Whether to launch the desktop pet                                            |
-| `sizePx`                   | `340`   | Display width, from 180 to 640                                               |
+| `sizePx`                   | `340`   | Display width, from 180 to 640; the settings panel treats 100% as 340px      |
 | `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
 | `notificationsEnabled`     | `true`  | Whether to send system notifications; each session keeps only the latest one |
+| `clickSoundEnabled`        | `true`  | Whether clicking the pet plays the built-in sound                            |
 | `idleRandomAnimations`     | `true`  | Whether idle time randomly plays animations                                  |
 | `idleAnimationIntervalSec` | `18`    | Idle animation interval in seconds, from 8 to 300                            |
 | `idleQuietMode`            | `false` | When enabled, idle playback only uses the breathing loop                     |
 | `alwaysOnTop`              | `true`  | Whether the pet stays above other windows                                    |
 | `hideOnFullscreen`         | `true`  | Whether to hide the pet while the foreground window is fullscreen            |
-| `trayEnabled`              | `true`  | Whether to show the system tray icon                                         |
+| `trayEnabled`              | `true`  | Whether to show the system tray icon; can be toggled at runtime              |
 | `automationSilent`         | `false` | Whether scheduled automation turns stay silent                               |
+
+These persisted fields are not shown in the settings panel and are not wired at runtime yet: `petName`, `corner`, `marginXPx`, `marginYPx`, `confineToScreen`, `revealScheme`.
 
 Fullscreen detection limits: Windows reads the foreground window rectangle. Linux needs `xdotool` and a window manager that exposes the active window; if detection fails, the pet stays visible. macOS does not currently detect foreground fullscreen, so the pet stays visible.
 
