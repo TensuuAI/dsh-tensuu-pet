@@ -6,6 +6,14 @@
  * @module @tensuuai/dsh-tensuu-pet/client
  */
 import { PACKAGE_ID, ROUTE_PREFIX } from '../shared/constants.ts';
+import {
+  PET_SIZE_MAX_PERCENT,
+  PET_SIZE_MIN_PERCENT,
+  PET_SIZE_PRESETS_PX,
+  parseSizePercentInput,
+  sizePercentToPx,
+  sizePxToPercent,
+} from '../shared/pet-size.ts';
 
 interface ClientSessionRecord {
   readonly id?: string;
@@ -84,7 +92,8 @@ const STRINGS = {
     card: '切换交互卡片',
     appearance: '外观与窗口',
     size: '桌宠尺寸',
-    sizeHint: '小 260、中 340、大 440。',
+    sizeHint: '100% 为默认大小。可拖动滑动条，或直接输入百分比。',
+    sizePercent: '尺寸百分比',
     sizeSmall: '小',
     sizeMedium: '中',
     sizeLarge: '大',
@@ -131,7 +140,8 @@ const STRINGS = {
     card: 'Toggle work card',
     appearance: 'Appearance and window',
     size: 'Pet size',
-    sizeHint: 'Small 260, medium 340, large 440.',
+    sizeHint: '100% is the default size. Drag the slider or type a percentage.',
+    sizePercent: 'Size percentage',
     sizeSmall: 'Small',
     sizeMedium: 'Medium',
     sizeLarge: 'Large',
@@ -232,10 +242,41 @@ function asPanelConfig(raw: unknown): PetPanelConfig | null {
   };
 }
 
-function sizeBucket(sizePx: number): 260 | 340 | 440 {
-  if (sizePx <= 280) return 260;
-  if (sizePx >= 400) return 440;
-  return 340;
+function ensureSizeSliderStyle(): void {
+  if (document.getElementById('tensuu-pet-size-slider-style')) return;
+  const style = document.createElement('style');
+  style.id = 'tensuu-pet-size-slider-style';
+  style.textContent = `
+    input[data-pet-size-slider] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      margin: 0;
+      border-radius: 999px;
+      background: var(--dsw-alias-border-l3);
+      outline: none;
+    }
+    input[data-pet-size-slider]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--dsw-alias-brand-primary);
+      border: 0;
+      cursor: pointer;
+    }
+    input[data-pet-size-slider]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--dsw-alias-brand-primary);
+      border: 0;
+      cursor: pointer;
+    }
+  `;
+  document.head.appendChild(style);
 }
 
 /** 从客户端 sessions 服务提取 `{ sessionId: title }` 映射。 */
@@ -329,8 +370,12 @@ function PetSettings(React: ReactApi) {
     const [busy, setBusy] = React.useState(false);
     const [saveState, setSaveState] = React.useState<'idle' | 'saved' | 'failed'>('idle');
     const [intervalDraft, setIntervalDraft] = React.useState('18');
+    const [sizePercentDraft, setSizePercentDraft] = React.useState('100');
+    const [sizeSliderPercent, setSizeSliderPercent] = React.useState(100);
     const editingInterval = React.useRef(false);
+    const editingSize = React.useRef(false);
     const busyRef = React.useRef(false);
+    const sizeCommitTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
     async function refreshStatus(): Promise<void> {
       try {
@@ -351,6 +396,11 @@ function PetSettings(React: ReactApi) {
         if (!next) throw new Error('invalid config');
         setConfig(next);
         if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
+        if (!editingSize.current) {
+          const percent = sizePxToPercent(next.sizePx);
+          setSizePercentDraft(String(percent));
+          setSizeSliderPercent(percent);
+        }
       } catch {
         setConfig((current: PetPanelConfig | null) => {
           if (!current) setSaveState('failed');
@@ -375,6 +425,11 @@ function PetSettings(React: ReactApi) {
         if (next) {
           setConfig(next);
           if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
+          if (!editingSize.current) {
+            const percent = sizePxToPercent(next.sizePx);
+            setSizePercentDraft(String(percent));
+            setSizeSliderPercent(percent);
+          }
         }
         setSaveState('saved');
         void refreshStatus();
@@ -416,8 +471,10 @@ function PetSettings(React: ReactApi) {
         void refreshConfig();
       };
       window.addEventListener('focus', onFocus);
+      ensureSizeSliderStyle();
       return () => {
         clearInterval(timer);
+        if (sizeCommitTimer.current) clearTimeout(sizeCommitTimer.current);
         window.removeEventListener('focus', onFocus);
       };
     }, []);
@@ -500,6 +557,23 @@ function PetSettings(React: ReactApi) {
         label,
       );
 
+    const commitSizePercent = (percent: number) => {
+      const sizePx = sizePercentToPx(percent);
+      const nextPercent = sizePxToPercent(sizePx);
+      setSizeSliderPercent(nextPercent);
+      setSizePercentDraft(String(nextPercent));
+      if (!config || sizePx !== config.sizePx) void patchConfig({ sizePx });
+    };
+
+    const scheduleSizeCommit = (percent: number) => {
+      if (sizeCommitTimer.current) clearTimeout(sizeCommitTimer.current);
+      sizeCommitTimer.current = setTimeout(() => {
+        sizeCommitTimer.current = null;
+        editingSize.current = false;
+        commitSizePercent(percent);
+      }, 160);
+    };
+
     const segments = (value: number, onChange: (next: number) => void) =>
       h(
         'div',
@@ -516,12 +590,12 @@ function PetSettings(React: ReactApi) {
         },
         (
           [
-            [260, t.sizeSmall],
-            [340, t.sizeMedium],
-            [440, t.sizeLarge],
+            [PET_SIZE_PRESETS_PX[0], t.sizeSmall],
+            [PET_SIZE_PRESETS_PX[1], t.sizeMedium],
+            [PET_SIZE_PRESETS_PX[2], t.sizeLarge],
           ] as const
         ).map(([size, label]) => {
-          const selected = sizeBucket(value) === size;
+          const selected = value === size;
           return h(
             'button',
             {
@@ -611,8 +685,84 @@ function PetSettings(React: ReactApi) {
               h('div', { key: 'name', style: titleStyle }, t.size),
               h('p', { key: 'detail', style: detailStyle }, t.sizeHint),
             ],
-            segments(config.sizePx, (sizePx) => void patchConfig({ sizePx })),
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '6px', flex: '0 0 auto' } },
+              h('input', {
+                type: 'number',
+                min: PET_SIZE_MIN_PERCENT,
+                max: PET_SIZE_MAX_PERCENT,
+                step: 1,
+                value: sizePercentDraft,
+                disabled: busy,
+                'aria-label': t.sizePercent,
+                'data-pet-size-percent': 'yes',
+                onFocus: () => {
+                  editingSize.current = true;
+                },
+                onChange: (event: { target: { value: string } }) => setSizePercentDraft(event.target.value),
+                onKeyDown: (event: { key: string; currentTarget: { blur: () => void } }) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                },
+                onBlur: () => {
+                  editingSize.current = false;
+                  const parsed = parseSizePercentInput(sizePercentDraft);
+                  if (parsed === null) {
+                    const percent = sizePxToPercent(config.sizePx);
+                    setSizePercentDraft(String(percent));
+                    setSizeSliderPercent(percent);
+                    setSaveState('failed');
+                    return;
+                  }
+                  commitSizePercent(parsed);
+                },
+                style: { ...fieldStyle, maxWidth: '72px' },
+              }),
+              h('span', { style: hintStyle }, '%'),
+            ),
             true,
+          ),
+          h(
+            'div',
+            { style: { display: 'grid', gap: '10px', padding: '0 0 12px' } },
+            h('input', {
+              type: 'range',
+              min: PET_SIZE_MIN_PERCENT,
+              max: PET_SIZE_MAX_PERCENT,
+              step: 1,
+              value: sizeSliderPercent,
+              disabled: busy,
+              'aria-label': t.size,
+              'data-pet-size-slider': 'yes',
+              onPointerDown: () => {
+                editingSize.current = true;
+              },
+              onInput: (event: { target: { value: string } }) => {
+                const percent = Number(event.target.value);
+                setSizeSliderPercent(percent);
+                setSizePercentDraft(String(percent));
+              },
+              onChange: (event: { target: { value: string } }) => {
+                const percent = Number(event.target.value);
+                setSizeSliderPercent(percent);
+                setSizePercentDraft(String(percent));
+                scheduleSizeCommit(percent);
+              },
+              onPointerUp: (event: { target: { value: string } }) => {
+                scheduleSizeCommit(Number(event.target.value));
+              },
+            }),
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' } },
+              segments(config.sizePx, (sizePx) => {
+                const percent = sizePxToPercent(sizePx);
+                setSizeSliderPercent(percent);
+                setSizePercentDraft(String(percent));
+                void patchConfig({ sizePx });
+              }),
+              h('span', { style: detailStyle }, `${config.sizePx}px`),
+            ),
           ),
           row(
             [

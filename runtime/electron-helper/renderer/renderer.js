@@ -198,8 +198,13 @@
 
   function renderConfigVisuals() {
     const cfg = state.config || {};
+    const sizePx = Math.min(640, Math.max(180, Number(cfg.sizePx) || 340));
+    const scale = sizePx / 340;
     petStageEl.classList.remove('size-small', 'size-medium', 'size-large');
-    petStageEl.classList.add(sizeClassOf(cfg.sizePx));
+    petStageEl.classList.add(sizeClassOf(sizePx));
+    petStageEl.style.setProperty('--video-width', `${sizePx}px`);
+    petStageEl.style.width = `${Math.round(142 * scale)}px`;
+    petStageEl.style.height = `${Math.round(148 * scale)}px`;
   }
 
   function renderBubbleAndBadges() {
