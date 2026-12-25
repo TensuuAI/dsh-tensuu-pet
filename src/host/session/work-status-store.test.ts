@@ -1,22 +1,20 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { WorkStatusStore } from './work-status-store.ts';
+import { RootWorkflowStore } from './root-workflow-store.ts';
 
-describe('WorkStatusStore watchdog', () => {
-  it('expires stale non-terminal sessions and keeps protected ones', () => {
+describe('RootWorkflowStore watchdog', () => {
+  it('expires stale running roots that are no longer live', () => {
     let now = 1_000;
-    const store = new WorkStatusStore(() => now);
-    store.setState('stale', 'working', 1, '旧会话');
-    store.setState('busy', 'working', 2, '仍在跑');
-    store.setState('fresh', 'thinking', 3, '刚更新');
+    const store = new RootWorkflowStore({ nowMs: () => now, settleMs: 10_000 });
+    store.markRunning('stale', '旧会话', 'working', '旧任务');
+    store.openTurn('busy', 'child', '仍在跑');
+    store.markRunning('fresh', '刚更新', 'thinking', null);
 
     now = 1_000 + 5_000;
     store.touch('fresh');
-    const expired = store.expireStale(now, 4_000, (sessionId) => sessionId === 'busy');
+    const expired = store.expireStale(now, 4_000);
     assert.deepEqual(expired, ['stale']);
-    assert.equal(store.has('stale'), false);
-    assert.equal(store.has('busy'), true);
-    assert.equal(store.has('fresh'), true);
+    assert.equal(store.isRootLive('busy'), true);
     assert.equal(store.snapshot().sessionId, 'busy');
   });
 });

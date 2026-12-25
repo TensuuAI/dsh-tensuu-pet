@@ -26,7 +26,7 @@ const { topmostLevel } = require('./platform/topmost-watchdog.js');
 const { trayPlatform } = require('./platform/tray-platform.js');
 
 const WINDOW_WIDTH = 440;
-const WINDOW_HEIGHT = 610;
+const WINDOW_HEIGHT = 720;
 const ASSETS_ROOT = path.resolve(__dirname, '..', '..', 'assets');
 const HOST_PID = parseHostPid(process.env.DSH_TENSUU_PET_HOST_PID);
 const BRIDGE_TOKEN = String(process.env.DSH_TENSUU_PET_BRIDGE_TOKEN || '');

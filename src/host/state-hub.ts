@@ -6,7 +6,7 @@ import { STATE_POLL_MAX_WAIT_MS } from '../shared/constants.ts';
 import type { PetConfig } from '../shared/config.ts';
 import type { PendingInteraction } from '../shared/interaction.ts';
 import type { DesktopNotificationPayload } from '../shared/notify.ts';
-import type { WorkStatusSnapshot } from '../shared/work-status.ts';
+import { emptyWorkStatusSnapshot, type WorkStatusSnapshot } from '../shared/work-status.ts';
 
 /** 单个状态段：每次写入递增 counter，消费端只按 counter 判定是否变化。 */
 export interface StateLeaf<T> {
@@ -56,7 +56,7 @@ export class StateHub {
     this.configLeaf = { counter: 1, data: initialConfig };
     this.workStatusLeaf = {
       counter: 1,
-      data: { state: null, task: null, sessionId: null, sessionTitle: null, updatedAtMs: 0 },
+      data: emptyWorkStatusSnapshot(),
     };
     this.pendingQueueLeaf = { counter: 1, data: [] };
     this.notifyLeaf = { counter: 0, data: null };
@@ -92,7 +92,12 @@ export class StateHub {
       prev.state === next.state &&
       prev.task === next.task &&
       prev.sessionId === next.sessionId &&
-      prev.sessionTitle === next.sessionTitle
+      prev.sessionTitle === next.sessionTitle &&
+      prev.waitingCount === next.waitingCount &&
+      prev.runningCount === next.runningCount &&
+      prev.errorUnreadCount === next.errorUnreadCount &&
+      prev.completedUnreadCount === next.completedUnreadCount &&
+      JSON.stringify(prev.roots) === JSON.stringify(next.roots)
     ) {
       return;
     }

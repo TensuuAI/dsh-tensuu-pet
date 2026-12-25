@@ -5,23 +5,32 @@ import type { NotifyFrame } from '../../shared/notify.ts';
 import type { HostContext, HostSessionLike } from '../context.ts';
 import { InteractionQueue } from '../interaction/queue.ts';
 import type { QuestionsBridge } from '../interaction/questions-bridge.ts';
-import { registerSessionWatch } from './session-watch.ts';
+import { RootWorkflowStore } from './root-workflow-store.ts';
+import { registerSessionWatch, settledEventToNotify } from './session-watch.ts';
 import { summarizeToolCall } from './tool-detail.ts';
-import { WorkStatusStore } from './work-status-store.ts';
 
 type SessionListener = (session: HostSessionLike, event: Record<string, unknown>) => void;
+type AnyListener = (...args: unknown[]) => void;
 
-function makeWatchHarness() {
-  let onSession: SessionListener | null = null;
+function makeWatchHarness(settleMs = 20) {
+  const listeners = new Map<string, AnyListener>();
   const ctx = {
-    on: (event: string, listener: SessionListener) => {
-      if (event === 'session/event') onSession = listener;
+    on: (event: string, listener: AnyListener) => {
+      listeners.set(event, listener);
       return () => undefined;
     },
     effect: (fn: () => void | (() => void)) => fn() ?? (() => undefined),
   } as unknown as HostContext;
 
-  const workStatus = new WorkStatusStore();
+  const notified: NotifyFrame[] = [];
+  const workflow = new RootWorkflowStore({
+    settleMs,
+    flashMs: 30,
+    onSettled: (event) => {
+      const frame = settledEventToNotify(event, `n_${event.generation}`);
+      if (frame) notified.push(frame);
+    },
+  });
   const queue = new InteractionQueue(() => undefined);
   const continuedCalls: Array<{ sessionId: string; callId: string; questions: readonly AskUserQuestionItem[] }> = [];
   const settledCalls: Array<{ sessionId: string; callId: string }> = [];
@@ -29,28 +38,33 @@ function makeWatchHarness() {
     registerContinued: (sessionId, callId, questions) => continuedCalls.push({ sessionId, callId, questions }),
     settleContinued: (sessionId, callId) => settledCalls.push({ sessionId, callId }),
   };
-  const notified: NotifyFrame[] = [];
 
   registerSessionWatch({
     ctx,
-    workStatus,
+    workflow,
     queue,
     questionsBridge,
     isAutomationSilent: () => true,
     onWorkStatusChange: () => undefined,
     onNotify: (frame) => notified.push(frame),
-    completionSettleMs: 10,
-    terminalTtlMs: 5000,
+    staleMs: 40,
+    watchdogTickMs: 15,
   });
 
   return {
-    workStatus,
+    workflow,
     continuedCalls,
     settledCalls,
     notified,
     emit: (session: HostSessionLike, event: Record<string, unknown>) => {
+      const onSession = listeners.get('session/event') as SessionListener | undefined;
       if (!onSession) throw new Error('session listener missing');
       onSession(session, event);
+    },
+    emitHost: (event: string, payload: unknown) => {
+      const listener = listeners.get(event);
+      if (!listener) throw new Error(`missing listener ${event}`);
+      listener(payload);
     },
   };
 }
@@ -72,19 +86,20 @@ describe('SessionWatch & ToolDetail', () => {
     const session: HostSessionLike = { header: { id: 's1', title: '修 Bug' } };
 
     h.emit(session, { type: 'turn/start', seq: 1 });
-    h.emit(session, { type: 'user/message', seq: 2, data: {} });
-    assert.equal(h.workStatus.snapshot().state, 'thinking');
+    h.emit(session, { type: 'user/message', seq: 2, data: { source: { kind: 'user' } } });
+    assert.equal(h.workflow.snapshot().state, 'thinking');
 
     h.emit(session, {
       type: 'tool/call',
       seq: 3,
       data: { name: 'read', callId: 'c1', arguments: '{"path":"/a/b/index.ts"}' },
     });
-    assert.equal(h.workStatus.snapshot().state, 'working');
-    assert.equal(h.workStatus.snapshot().task, '读取 index.ts');
+    assert.equal(h.workflow.snapshot().state, 'working');
+    assert.equal(h.workflow.snapshot().task, '读取 index.ts');
+    assert.equal(h.workflow.snapshot().runningCount, 1);
 
     h.emit(session, { type: 'tool/result', seq: 4, data: { callId: 'c1' } });
-    assert.equal(h.workStatus.snapshot().state, 'result');
+    assert.equal(h.workflow.snapshot().state, 'result');
 
     h.emit(session, {
       type: 'assistant/message',
@@ -92,23 +107,122 @@ describe('SessionWatch & ToolDetail', () => {
       data: { message: { content: [{ type: 'text', text: '修复完成并通过测试。' }] } },
     });
     h.emit(session, { type: 'turn/end', seq: 6, data: { reason: { kind: 'completed' } } });
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 0);
+    assert.equal(h.notified.length, 0);
 
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(h.workStatus.snapshot().state, 'success');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().state, 'success');
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
     assert.equal(h.notified.length, 1);
     assert.equal(h.notified[0]!.kind, 'done');
   });
 
-  it('ignores subagent and scheduled automation sessions', () => {
+  it('keeps the root running while a nested subagent is active and does not notify early', async () => {
     const h = makeWatchHarness();
-    h.emit({ header: { id: 'sub', origin: 'subagent' } }, { type: 'tool/call', seq: 1, data: { name: 'read' } });
-    assert.equal(h.workStatus.snapshot().state, null);
+    const root: HostSessionLike = { header: { id: 'root', title: '主会话' } };
+    const child: HostSessionLike = {
+      header: { id: 'child', origin: 'subagent', parentSession: 'root', delegationDepth: 1 },
+    };
+    const nested: HostSessionLike = {
+      header: { id: 'nested', origin: 'subagent', parentSession: 'child', delegationDepth: 2 },
+    };
 
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emit(root, { type: 'user/message', seq: 2, data: { source: { kind: 'user' } } });
+    h.emit(child, { type: 'turn/start', seq: 1 });
+    h.emit(nested, { type: 'tool/call', seq: 1, data: { name: 'read', callId: 'n1' } });
+    h.emit(root, { type: 'turn/end', seq: 3, data: { reason: { kind: 'completed' } } });
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().runningCount, 1);
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 0);
+    assert.equal(h.notified.length, 0);
+
+    h.emit(nested, { type: 'tool/result', seq: 2, data: { callId: 'n1' } });
+    h.emit(nested, { type: 'turn/end', seq: 3, data: { reason: { kind: 'completed' } } });
+    h.emit(child, { type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } });
+    h.emit(root, { type: 'user/message', seq: 4, data: { source: { kind: 'subagent-settled' } } });
+    h.emit(root, { type: 'turn/start', seq: 5 });
+    assert.equal(h.workflow.snapshot().runningCount, 1);
+    assert.equal(h.notified.length, 0);
+
+    h.emit(root, { type: 'turn/end', seq: 6, data: { reason: { kind: 'completed' } } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
+    assert.equal(h.notified.length, 1);
+  });
+
+  it('pairs subagent, job, and workflow handles before allowing completion', async () => {
+    const h = makeWatchHarness();
+    const root: HostSessionLike = { header: { id: 'root-h', title: '并行' } };
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emitHost('subagent/start', { runId: 'run-1', parentSessionId: 'root-h', id: 'child-h' });
+    h.emit(root, { type: 'job/registered', seq: 2, data: { jobId: 'job-1', owner: 'root-h' } });
+    h.emit(root, { type: 'tool-workflow/run-start', seq: 3, data: { runId: 'wf-1', name: 'flow' } });
+    h.emit(root, { type: 'turn/end', seq: 4, data: { reason: { kind: 'completed' } } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().runningCount, 1);
+    assert.equal(h.notified.length, 0);
+
+    h.emitHost('subagent/end', { runId: 'run-1', parentSessionId: 'root-h', id: 'child-h', stopReason: 'completed' });
+    h.emit(root, { type: 'job/settled', seq: 5, data: { jobId: 'job-1' } });
+    h.emit(root, { type: 'tool-workflow/run-end', seq: 6, data: { runId: 'wf-1', stopReason: 'completed' } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
+    assert.equal(h.notified.length, 1);
+  });
+
+  it('withdraws unread completion when the root is reactivated', async () => {
+    const h = makeWatchHarness();
+    const root: HostSessionLike = { header: { id: 're', title: '再唤醒' } };
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emit(root, { type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
+
+    h.emit(root, { type: 'user/message', seq: 3, data: { source: { kind: 'agent-message', form: 'relay' } } });
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 0);
+    assert.equal(h.workflow.snapshot().runningCount, 1);
+    assert.equal(h.workflow.snapshot().roots[0]?.reactivated, true);
+  });
+
+  it('does not treat relay or schedule messages as user turns that clear unread', async () => {
+    const h = makeWatchHarness();
+    const root: HostSessionLike = { header: { id: 'src', title: '来源' } };
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emit(root, { type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
+
+    h.emit(root, { type: 'user/message', seq: 3, data: { source: { kind: 'schedule' } } });
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 1);
+
+    h.emit(root, { type: 'user/message', seq: 4, data: { source: { kind: 'user' } } });
+    assert.equal(h.workflow.snapshot().completedUnreadCount, 0);
+  });
+
+  it('flashes subagent errors without notifying or creating error_unread', async () => {
+    const h = makeWatchHarness();
+    const root: HostSessionLike = { header: { id: 'flash', title: '闪示' } };
+    const child: HostSessionLike = {
+      header: { id: 'flash-child', origin: 'subagent', parentSession: 'flash', delegationDepth: 1 },
+    };
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emit(child, { type: 'turn/start', seq: 1 });
+    h.emit(child, { type: 'turn/end', seq: 2, data: { reason: { kind: 'error', error: { message: 'boom' } } } });
+    assert.equal(h.workflow.snapshot().runningCount, 1);
+    assert.equal(h.workflow.snapshot().errorUnreadCount, 0);
+    assert.equal(h.workflow.snapshot().state, 'error');
+    assert.equal(h.notified.filter((item) => item.kind === 'error' || item.kind === 'done').length, 0);
+  });
+
+  it('ignores scheduled automation sessions', () => {
+    const h = makeWatchHarness();
     const sched: HostSessionLike = { header: { id: 'auto' } };
     h.emit(sched, { type: 'turn/start', seq: 1 });
     h.emit(sched, { type: 'user/message', seq: 2, data: { source: { kind: 'schedule' } } });
     h.emit(sched, { type: 'tool/call', seq: 3, data: { name: 'bash' } });
-    assert.equal(h.workStatus.snapshot().state, null);
+    assert.equal(h.workflow.snapshot().state, null);
   });
 
   it('registers continued question when ask_user_question returns pending:true and settles on reply', () => {
@@ -123,7 +237,8 @@ describe('SessionWatch & ToolDetail', () => {
       seq: 1,
       data: { name: 'ask_user_question', callId: 'call-1', arguments: args },
     });
-    assert.equal(h.workStatus.snapshot().state, 'waiting');
+    assert.equal(h.workflow.snapshot().state, 'waiting');
+    assert.equal(h.workflow.snapshot().waitingCount, 1);
 
     h.emit(session, {
       type: 'tool/result',
@@ -148,7 +263,7 @@ describe('SessionWatch & ToolDetail', () => {
     const h = makeWatchHarness();
     const session: HostSessionLike = { header: { id: 'todo-1', title: '整理待办' } };
     h.emit(session, { type: 'turn/start', seq: 1 });
-    h.emit(session, { type: 'user/message', seq: 2, data: {} });
+    h.emit(session, { type: 'user/message', seq: 2, data: { source: { kind: 'user' } } });
     h.emit(session, {
       type: 'todo/write',
       seq: 3,
@@ -159,51 +274,16 @@ describe('SessionWatch & ToolDetail', () => {
         ],
       },
     });
-    assert.equal(h.workStatus.snapshot().task, '核对发布说明');
+    assert.equal(h.workflow.snapshot().task, '核对发布说明');
 
     h.emit(session, {
       type: 'tool/call',
       seq: 4,
       data: { name: 'read', callId: 'c-todo', arguments: '{"path":"/a/readme.md"}' },
     });
-    assert.equal(h.workStatus.snapshot().task, '读取 readme.md');
+    assert.equal(h.workflow.snapshot().task, '读取 readme.md');
 
     h.emit(session, { type: 'tool/result', seq: 5, data: { callId: 'c-todo' } });
-    assert.equal(h.workStatus.snapshot().task, '核对发布说明');
-  });
-
-  it('clears a stuck working state after the stale watchdog window', async () => {
-    let onSession: SessionListener | null = null;
-    const ctx = {
-      on: (event: string, listener: SessionListener) => {
-        if (event === 'session/event') onSession = listener;
-        return () => undefined;
-      },
-      effect: (fn: () => void | (() => void)) => fn() ?? (() => undefined),
-    } as unknown as HostContext;
-    const workStatus = new WorkStatusStore();
-    const queue = new InteractionQueue(() => undefined);
-    registerSessionWatch({
-      ctx,
-      workStatus,
-      queue,
-      questionsBridge: {
-        registerContinued: () => undefined,
-        settleContinued: () => undefined,
-      },
-      isAutomationSilent: () => false,
-      onWorkStatusChange: () => undefined,
-      onNotify: () => undefined,
-      staleMs: 30,
-      watchdogTickMs: 15,
-    });
-    const session: HostSessionLike = { header: { id: 'stuck', title: '卡住' } };
-    const emit = onSession as SessionListener | null;
-    if (!emit) throw new Error('session listener missing');
-    emit(session, { type: 'tool/call', seq: 1, data: { name: 'read', callId: 'c1' } });
-    emit(session, { type: 'tool/result', seq: 2, data: { callId: 'c1' } });
-    assert.equal(workStatus.snapshot().state, 'result');
-    await new Promise((r) => setTimeout(r, 70));
-    assert.equal(workStatus.snapshot().state, null);
+    assert.equal(h.workflow.snapshot().task, '核对发布说明');
   });
 });

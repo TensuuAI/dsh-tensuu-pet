@@ -29,6 +29,8 @@ export interface RouterDeps {
   readonly queue: InteractionQueue;
   readonly onRevealHost: () => void;
   readonly onConfigChanged?: () => void;
+  readonly onMarkRead?: (sessionId: string) => void;
+  readonly onActiveSession?: (sessionId: string | null) => void;
   readonly packageRoot?: string;
 }
 
@@ -81,7 +83,8 @@ function stripRoutePrefix(pathname: string): string | null {
 
 /** 构造统一路由分发函数。 */
 export function createRouteHandler(deps: RouterDeps) {
-  const { configStore, stateHub, queue, onRevealHost, onConfigChanged, packageRoot } = deps;
+  const { configStore, stateHub, queue, onRevealHost, onConfigChanged, onMarkRead, onActiveSession, packageRoot } =
+    deps;
 
   return async function handleRoute(
     rawUrl: string,
@@ -203,7 +206,29 @@ export function createRouteHandler(deps: RouterDeps) {
         return jsonResponse(400, { ok: false, error: { code: 'invalid-session', message: 'sessionId is required' } });
       }
       stateHub.publishFocusSession(checked.data.sessionId);
+      onMarkRead?.(checked.data.sessionId);
       onRevealHost();
+      return jsonResponse(200, { ok: true, sessionId: checked.data.sessionId });
+    }
+
+    if (method === 'POST' && (path === '/mark-read' || path === '/active-session')) {
+      const parsed = parseJsonBody(rawBody);
+      if (!parsed.ok)
+        return jsonResponse(400, { ok: false, error: { code: 'bad-json', message: 'invalid JSON body' } });
+      const body = parsed.data as { sessionId?: unknown };
+      if (
+        path === '/active-session' &&
+        (body.sessionId === null || body.sessionId === undefined || body.sessionId === '')
+      ) {
+        onActiveSession?.(null);
+        return jsonResponse(200, { ok: true, sessionId: null });
+      }
+      const checked = focusSessionBodySchema.safeParse({ sessionId: body.sessionId });
+      if (!checked.success) {
+        return jsonResponse(400, { ok: false, error: { code: 'invalid-session', message: 'sessionId is required' } });
+      }
+      if (path === '/mark-read') onMarkRead?.(checked.data.sessionId);
+      else onActiveSession?.(checked.data.sessionId);
       return jsonResponse(200, { ok: true, sessionId: checked.data.sessionId });
     }
 

@@ -20,8 +20,8 @@ import { InteractionQueue } from './host/interaction/queue.ts';
 import { registerQuestionsBridge } from './host/interaction/questions-bridge.ts';
 import { PACKAGE_ROOT, userConfigPath } from './host/paths.ts';
 import { createRouteHandler, type RouteResult } from './host/routes/router.ts';
-import { registerSessionWatch } from './host/session/session-watch.ts';
-import { WorkStatusStore } from './host/session/work-status-store.ts';
+import { RootWorkflowStore } from './host/session/root-workflow-store.ts';
+import { registerSessionWatch, settledEventToNotify } from './host/session/session-watch.ts';
 import { StateHub } from './host/state-hub.ts';
 
 /** 请求体上限（字节），防止畸形大包耗尽内存。 */
@@ -161,32 +161,62 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     configStore.update({ enabled: hostConfig.enabled });
   }
   const stateHub = new StateHub(configStore.get());
-  const workStatus = new WorkStatusStore();
 
   const emitNotify = (frame: NotifyFrame): void => {
     stateHub.publishNotify(frameToNotification(frame));
   };
 
+  let publishing = false;
+  const workflow = new RootWorkflowStore({
+    onChange: () => publishEffectiveWorkStatus(),
+    onSettled: (event) => {
+      const frame = settledEventToNotify(event, `notify_${event.outcome}_${event.sessionId}_${event.generation}`);
+      if (frame) emitNotify(frame);
+    },
+  });
+
   /** 当存在待处理提问或审批时，强制将桌宠展示状态锁定在 `waiting`。 */
   function publishEffectiveWorkStatus(): void {
-    const raw = workStatus.snapshot();
-    const pending = queue.list();
-    if (pending.length > 0) {
-      const top = pending[0];
-      const taskText =
-        top?.kind === 'approval'
-          ? `等待批准：${top.toolName}`
-          : top?.questions?.[0]?.header || top?.questions?.[0]?.question || '等待你回答问题';
-      stateHub.publishWorkStatus({
-        state: 'waiting',
-        task: taskText,
-        sessionId: top?.sessionId ?? raw.sessionId,
-        sessionTitle: top?.sessionTitle ?? raw.sessionTitle,
-        updatedAtMs: Date.now(),
-      });
-      return;
+    if (publishing) return;
+    publishing = true;
+    try {
+      const pending = queue.list();
+      const pendingIds = new Set(pending.map((item) => item.sessionId));
+      for (const root of workflow.snapshot().roots) {
+        if (!pendingIds.has(root.sessionId) && root.bucket === 'waiting') {
+          workflow.setWaiting(root.sessionId, false, root.sessionTitle);
+        }
+      }
+      for (const item of pending) {
+        workflow.setWaiting(
+          item.sessionId,
+          true,
+          item.sessionTitle,
+          item.kind === 'approval' ? `等待批准：${item.toolName}` : '等待你回答问题',
+        );
+      }
+      const next = workflow.snapshot();
+      if (pending.length > 0) {
+        const top = pending[0];
+        const taskText =
+          top?.kind === 'approval'
+            ? `等待批准：${top.toolName}`
+            : top?.questions?.[0]?.header || top?.questions?.[0]?.question || '等待你回答问题';
+        stateHub.publishWorkStatus({
+          ...next,
+          state: 'waiting',
+          task: taskText,
+          sessionId: top?.sessionId ?? next.sessionId,
+          sessionTitle: top?.sessionTitle ?? next.sessionTitle,
+          waitingCount: Math.max(next.waitingCount, pendingIds.size),
+          updatedAtMs: Date.now(),
+        });
+        return;
+      }
+      stateHub.publishWorkStatus(next);
+    } finally {
+      publishing = false;
     }
-    stateHub.publishWorkStatus(raw);
   }
 
   const queue = new InteractionQueue((items) => {
@@ -210,7 +240,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
 
   registerSessionWatch({
     ctx,
-    workStatus,
+    workflow,
     queue,
     questionsBridge,
     isAutomationSilent: () => configStore.get().automationSilent,
@@ -228,6 +258,14 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     onRevealHost: () => revealHostWindow(logger),
     onConfigChanged: () => {
       launcher?.syncEnabled(configStore.get().enabled);
+    },
+    onMarkRead: (sessionId) => {
+      workflow.markRead(sessionId);
+      publishEffectiveWorkStatus();
+    },
+    onActiveSession: (sessionId) => {
+      workflow.setViewedRoot(sessionId);
+      publishEffectiveWorkStatus();
     },
   });
 

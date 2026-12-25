@@ -1,52 +1,37 @@
 /**
- * DSH 会话事件观察器：把 `session/event` 与 `agent/error` 折叠为工作状态、系统通知与 `continued` 提问状态。
+ * DSH 会话事件观察器：把根会话与子孙会话的事件折叠为统一工作流状态。
  *
- * 不直接拦截实时瀑布流（归 interaction/questions-bridge 与 approval-bridge），只观察会话事件流。
+ * 子代理事件不再丢弃，而是归到可见根会话。完成通知只在整棵树静止并经过宽限后发出。
  * @module @tensuuai/dsh-tensuu-pet/host/session/session-watch
  */
-import { randomUUID } from 'node:crypto';
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions';
-import { TERMINAL_STATUS_TTL_MS, WORK_STATUS_STALE_MS, WORK_STATUS_WATCHDOG_TICK_MS } from '../../shared/constants.ts';
+import { WORK_STATUS_STALE_MS, WORK_STATUS_WATCHDOG_TICK_MS } from '../../shared/constants.ts';
 import type { NotifyFrame } from '../../shared/notify.ts';
-import type { WorkStatusState } from '../../shared/work-status.ts';
 import type { HostContext, HostSessionLike } from '../context.ts';
 import type { InteractionQueue } from '../interaction/queue.ts';
 import type { QuestionsBridge } from '../interaction/questions-bridge.ts';
 import {
   extractAssistantReplyText,
-  isAutomationUserMessage,
   isPendingQuestionToolResult,
   parseAskUserQuestions,
-  sessionIdOf,
   sessionTitleOf,
-  shouldTrackSession,
 } from './filters.ts';
+import { RootWorkflowStore, type RootSettledEvent } from './root-workflow-store.ts';
+import { isSubagentSession, SessionTree, sessionMetaOf } from './session-tree.ts';
 import { currentTodoTask, summarizeToolCall } from './tool-detail.ts';
-import { WorkStatusStore } from './work-status-store.ts';
-
-/** 完成态防抖窗口（毫秒）：避免多步/子代理交接瞬间误报任务完成。 */
-const COMPLETION_SETTLE_MS = 1200;
+import { isRealUserMessage, isRelayOrSystemUserMessage, isScheduleUserMessage } from './user-message.ts';
 
 /** 会话事件观察器依赖。 */
 export interface SessionWatchDeps {
   readonly ctx: HostContext;
-  readonly workStatus: WorkStatusStore;
+  readonly workflow: RootWorkflowStore;
   readonly queue: InteractionQueue;
   readonly questionsBridge: QuestionsBridge;
   readonly isAutomationSilent: () => boolean;
   readonly onWorkStatusChange: () => void;
   readonly onNotify: (frame: NotifyFrame) => void;
-  readonly completionSettleMs?: number;
-  readonly terminalTtlMs?: number;
   readonly staleMs?: number;
   readonly watchdogTickMs?: number;
-}
-
-/** 根据 `turn/end` 的 `reason.kind` 映射终态档位；aborted / blocked 返回 null（回空闲）。 */
-function turnEndWorkState(kind: string): WorkStatusState | null {
-  if (kind === 'completed') return 'success';
-  if (kind === 'error' || kind === 'max-tokens' || kind === 'timeout') return 'error';
-  return null;
 }
 
 /** 提取工具事件上的 callId。 */
@@ -61,158 +46,159 @@ function callIdOf(event: Record<string, unknown>): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+function stringField(record: Record<string, unknown> | null, key: string): string | null {
+  const raw = record?.[key];
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+function agentSessionId(payload: unknown): string | null {
+  const record = asRecord(payload);
+  const agent = asRecord(record?.agent);
+  const session = asRecord(agent?.session);
+  const header = asRecord(session?.header);
+  return stringField(header, 'id') ?? stringField(session, 'id') ?? stringField(agent, 'id');
+}
+
+function listen(ctx: HostContext, event: string, listener: (...args: unknown[]) => void): () => void {
+  try {
+    return ctx.on(event as 'session/event', listener as never);
+  } catch {
+    return () => undefined;
+  }
+}
+
 /** 挂载会话事件观察器，并将全部清理句柄交由 `ctx.effect` 统一回收。 */
 export function registerSessionWatch(deps: SessionWatchDeps): void {
-  const { ctx, workStatus, queue, questionsBridge, isAutomationSilent, onWorkStatusChange, onNotify } = deps;
-  const settleMs = deps.completionSettleMs ?? COMPLETION_SETTLE_MS;
-  const terminalTtlMs = deps.terminalTtlMs ?? TERMINAL_STATUS_TTL_MS;
+  const { ctx, workflow, queue, questionsBridge, isAutomationSilent, onWorkStatusChange, onNotify } = deps;
   const staleMs = deps.staleMs ?? WORK_STATUS_STALE_MS;
   const watchdogTickMs = deps.watchdogTickMs ?? WORK_STATUS_WATCHDOG_TICK_MS;
 
-  const silentSessions = new Set<string>();
-  const awaitingFirstMessage = new Set<string>();
-  const lastTodoBySession = new Map<string, string | null>();
-  const lastReplyBySession = new Map<string, string>();
-  const inFlightTools = new Map<string, Map<string | symbol, string>>();
+  const tree = new SessionTree();
+  const silentRoots = new Set<string>();
+  const lastTodoByRoot = new Map<string, string | null>();
   const pendingAskCalls = new Map<string, Map<string, readonly AskUserQuestionItem[]>>();
-  const settleTimers = new Map<string, NodeJS.Timeout>();
-  const terminalTimers = new Map<string, NodeJS.Timeout>();
+  const inflightKeys = new Map<string, Set<string>>();
 
-  const cancelSettle = (sessionId: string): void => {
-    const timer = settleTimers.get(sessionId);
-    if (!timer) return;
-    clearTimeout(timer);
-    settleTimers.delete(sessionId);
-  };
-
-  const cancelTerminal = (sessionId: string): void => {
-    const timer = terminalTimers.get(sessionId);
-    if (!timer) return;
-    clearTimeout(timer);
-    terminalTimers.delete(sessionId);
-  };
-
-  const scheduleTerminalCleanup = (sessionId: string): void => {
-    cancelTerminal(sessionId);
-    const timer = setTimeout(() => {
-      terminalTimers.delete(sessionId);
-      if (workStatus.clear(sessionId)) onWorkStatusChange();
-    }, terminalTtlMs);
-    timer.unref?.();
-    terminalTimers.set(sessionId, timer);
-  };
-
-  const resetSession = (sessionId: string): void => {
-    cancelSettle(sessionId);
-    cancelTerminal(sessionId);
-    awaitingFirstMessage.delete(sessionId);
-    silentSessions.delete(sessionId);
-    lastTodoBySession.delete(sessionId);
-    inFlightTools.delete(sessionId);
-    if (workStatus.clear(sessionId)) onWorkStatusChange();
+  const rememberSession = (session: HostSessionLike): { actorId: string; rootId: string; title: string | null } => {
+    const meta = sessionMetaOf(session);
+    if (meta) tree.remember(meta);
+    const actorId = meta?.id ?? 'unknown';
+    const parentId = session.header?.parentSession;
+    if (parentId && ctx.sessions?.get) {
+      const parent = ctx.sessions.get(parentId);
+      const parentMeta = sessionMetaOf(parent);
+      if (parentMeta) tree.remember(parentMeta);
+    }
+    const rootId = tree.resolveRootId(actorId);
+    const rootMeta = tree.get(rootId);
+    const title = rootMeta?.title ?? sessionTitleOf(session) ?? queue.sessionTitleOf(rootId);
+    return { actorId, rootId, title };
   };
 
   const handleSessionEvent = (session: HostSessionLike, event: Record<string, unknown>): void => {
     const type = typeof event.type === 'string' ? event.type : '';
-    if (!type || !shouldTrackSession(session)) return;
+    if (!type) return;
 
-    const sessionId = sessionIdOf(session);
-    const title = sessionTitleOf(session) ?? queue.sessionTitleOf(sessionId);
+    const { actorId, rootId, title } = rememberSession(session);
+    const actorMeta = tree.get(actorId);
+    const child = isSubagentSession(actorMeta);
     if (title) {
-      queue.updateSessionTitle(sessionId, title);
-      workStatus.setSessionTitle(sessionId, title);
+      queue.updateSessionTitle(rootId, title);
+      workflow.setTitle(rootId, title);
     }
-    workStatus.touch(sessionId);
+    workflow.touch(rootId);
 
     if (type === 'user/message') {
       const source = (event.data as { source?: { kind?: unknown; callId?: unknown } } | undefined)?.source;
       if (source?.kind === 'user-question-reply' && typeof source.callId === 'string') {
-        questionsBridge.settleContinued(sessionId, source.callId);
+        questionsBridge.settleContinued(actorId, source.callId);
       }
-      if (isAutomationSilent() && isAutomationUserMessage(event)) {
-        silentSessions.add(sessionId);
-        resetSession(sessionId);
-        silentSessions.add(sessionId);
+      if (isAutomationSilent() && isScheduleUserMessage(event) && !child) {
+        silentRoots.add(rootId);
+        const unread = workflow
+          .snapshot()
+          .roots.some(
+            (item) =>
+              item.sessionId === rootId && (item.bucket === 'completed_unread' || item.bucket === 'error_unread'),
+          );
+        if (!unread) workflow.closeTurn(rootId, actorId, 'idle');
+        onWorkStatusChange();
         return;
       }
-      if (awaitingFirstMessage.delete(sessionId)) {
-        workStatus.setState(sessionId, 'thinking', Number(event.seq ?? 0), title);
-        const todo = lastTodoBySession.get(sessionId);
-        if (todo) workStatus.setTask(sessionId, todo);
+      if (!child && isRealUserMessage(event)) {
+        silentRoots.delete(rootId);
+        workflow.noteRealUserTurn(rootId, title);
+        workflow.openTurn(rootId, actorId, title);
+        const todo = lastTodoByRoot.get(rootId);
+        if (todo) workflow.markRunning(rootId, title, 'thinking', todo);
+        onWorkStatusChange();
+        return;
+      }
+      if (isRelayOrSystemUserMessage(event) || child) {
+        workflow.markRunning(rootId, title, 'thinking', null);
         onWorkStatusChange();
       }
       return;
     }
 
-    if (silentSessions.has(sessionId)) {
-      if (type === 'turn/end') silentSessions.delete(sessionId);
+    if (silentRoots.has(rootId)) {
+      if (type === 'turn/end' && actorId === rootId) silentRoots.delete(rootId);
       return;
     }
 
-    cancelSettle(sessionId);
-    const seq = Number(event.seq ?? 0);
-
     if (type === 'turn/start') {
-      cancelTerminal(sessionId);
-      awaitingFirstMessage.add(sessionId);
-      lastTodoBySession.delete(sessionId);
-      inFlightTools.delete(sessionId);
-      workStatus.setTask(sessionId, null);
+      if (actorId === rootId) lastTodoByRoot.delete(rootId);
+      workflow.openTurn(rootId, actorId, title);
       onWorkStatusChange();
       return;
     }
 
     if (type === 'assistant/message') {
-      const text = extractAssistantReplyText(event);
-      if (text) lastReplyBySession.set(sessionId, text);
+      if (!child) {
+        const text = extractAssistantReplyText(event);
+        if (text) workflow.setReply(rootId, text);
+      }
       return;
     }
 
-    if (type === 'todo/write') {
+    if (type === 'todo/write' && !child) {
       const task = currentTodoTask(event);
-      lastTodoBySession.set(sessionId, task);
-      if ((inFlightTools.get(sessionId)?.size ?? 0) === 0) {
-        if (!workStatus.has(sessionId)) {
-          workStatus.setState(sessionId, 'thinking', seq, title);
-        }
-        workStatus.setTask(sessionId, task);
-        onWorkStatusChange();
-      }
+      lastTodoByRoot.set(rootId, task);
+      workflow.markRunning(rootId, title, 'thinking', task);
+      onWorkStatusChange();
       return;
     }
 
     if (type === 'tool/call') {
       const data = event.data as { name?: unknown; arguments?: unknown } | undefined;
       const toolName = typeof data?.name === 'string' ? data.name : '';
-      const callId = callIdOf(event);
+      const callId = callIdOf(event) ?? `${actorId}:${String(event.seq ?? '')}`;
       if (toolName === 'ask_user_question') {
         const parsedQuestions = parseAskUserQuestions(data?.arguments);
         if (callId && parsedQuestions) {
-          let map = pendingAskCalls.get(sessionId);
+          let map = pendingAskCalls.get(actorId);
           if (!map) {
             map = new Map();
-            pendingAskCalls.set(sessionId, map);
+            pendingAskCalls.set(actorId, map);
           }
           map.set(callId, parsedQuestions);
         }
-        cancelTerminal(sessionId);
-        workStatus.setState(sessionId, 'waiting', seq, title);
-        workStatus.setTask(sessionId, '等待你回答问题');
+        workflow.setWaiting(rootId, true, title, '等待你回答问题');
         onWorkStatusChange();
         return;
       }
-      cancelTerminal(sessionId);
-      workStatus.setState(sessionId, 'working', seq, title);
-      const summary = summarizeToolCall(event);
-      if (summary) {
-        let ledger = inFlightTools.get(sessionId);
-        if (!ledger) {
-          ledger = new Map();
-          inFlightTools.set(sessionId, ledger);
-        }
-        ledger.set(callId ?? Symbol(), summary);
-        workStatus.setTask(sessionId, summary);
+      let keys = inflightKeys.get(actorId);
+      if (!keys) {
+        keys = new Set();
+        inflightKeys.set(actorId, keys);
       }
+      keys.add(callId);
+      const summary = summarizeToolCall(event);
+      workflow.addInflight(rootId, actorId, title, summary);
       onWorkStatusChange();
       return;
     }
@@ -220,127 +206,252 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     if (type === 'tool/result') {
       const callId = callIdOf(event);
       if (callId) {
-        const trackedQuestions = pendingAskCalls.get(sessionId)?.get(callId);
+        const trackedQuestions = pendingAskCalls.get(actorId)?.get(callId);
         if (trackedQuestions) {
-          pendingAskCalls.get(sessionId)?.delete(callId);
+          pendingAskCalls.get(actorId)?.delete(callId);
           if (isPendingQuestionToolResult(event)) {
-            questionsBridge.registerContinued(sessionId, callId, trackedQuestions);
+            questionsBridge.registerContinued(actorId, callId, trackedQuestions);
           } else {
-            questionsBridge.settleContinued(sessionId, callId);
+            questionsBridge.settleContinued(actorId, callId);
+            workflow.setWaiting(
+              rootId,
+              queue.list().some((item) => item.sessionId === rootId || item.sessionId === actorId),
+            );
           }
         }
+        inflightKeys.get(actorId)?.delete(callId);
       }
-      const ledger = inFlightTools.get(sessionId);
-      if (ledger) {
-        const key = callId ?? [...ledger.keys()].find((k) => typeof k === 'symbol');
-        if (key !== undefined) ledger.delete(key);
-        const remaining = [...ledger.values()];
-        if (ledger.size === 0) inFlightTools.delete(sessionId);
-        const nextTask = remaining.pop() ?? lastTodoBySession.get(sessionId) ?? null;
-        workStatus.setState(sessionId, ledger.size > 0 ? 'working' : 'result', seq, title);
-        workStatus.setTask(sessionId, nextTask);
-      } else {
-        workStatus.setState(sessionId, 'result', seq, title);
-        workStatus.setTask(sessionId, lastTodoBySession.get(sessionId) ?? null);
-      }
+      workflow.removeInflight(rootId, actorId, lastTodoByRoot.get(rootId) ?? null);
       onWorkStatusChange();
       return;
     }
 
     if (type === 'approval/asked') {
-      cancelTerminal(sessionId);
       const toolName = String((event.data as { toolName?: unknown } | undefined)?.toolName ?? '').trim();
-      workStatus.setState(sessionId, 'waiting', seq, title);
-      workStatus.setTask(sessionId, toolName ? `等待批准：${toolName}` : '等待你审批权限');
+      workflow.setWaiting(rootId, true, title, toolName ? `等待批准：${toolName}` : '等待你审批权限');
       onWorkStatusChange();
       return;
     }
 
-    if (type === 'turn/end') {
-      const reason = (event.data as { reason?: { kind?: unknown; error?: { message?: unknown } } } | undefined)?.reason;
-      const kind = typeof reason?.kind === 'string' ? reason.kind : '';
-      const nextState = turnEndWorkState(kind);
-      if (nextState === null) {
-        lastReplyBySession.delete(sessionId);
-        resetSession(sessionId);
-        return;
-      }
-      if (kind === 'completed') {
-        const replyText = lastReplyBySession.get(sessionId) ?? '';
-        lastReplyBySession.delete(sessionId);
-        const timer = setTimeout(() => {
-          settleTimers.delete(sessionId);
-          workStatus.setState(sessionId, 'success', seq, title);
-          workStatus.setTask(sessionId, null);
-          onWorkStatusChange();
-          scheduleTerminalCleanup(sessionId);
-          onNotify({
-            kind: 'done',
-            id: `notify_done_${randomUUID()}`,
-            sessionId,
-            sessionTitle: title,
-            replyText,
-          });
-        }, settleMs);
-        timer.unref?.();
-        settleTimers.set(sessionId, timer);
-        return;
-      }
-      lastReplyBySession.delete(sessionId);
-      workStatus.setState(sessionId, 'error', seq, title);
-      workStatus.setTask(sessionId, null);
+    if (type === 'job/registered') {
+      const data = asRecord(event.data);
+      const jobId = stringField(data, 'jobId');
+      if (jobId) workflow.beginHandle(rootId, 'job', jobId, title);
       onWorkStatusChange();
-      scheduleTerminalCleanup(sessionId);
-      if (kind === 'max-tokens') {
-        onNotify({
-          kind: 'truncated',
-          id: `notify_trunc_${randomUUID()}`,
-          sessionId,
-          sessionTitle: title,
-        });
-      } else {
-        const message = typeof reason?.error?.message === 'string' ? reason.error.message : '';
-        onNotify({
-          kind: 'error',
-          id: `notify_err_${randomUUID()}`,
-          sessionId,
-          sessionTitle: title,
-          message,
-        });
+      return;
+    }
+
+    if (type === 'job/settled') {
+      const data = asRecord(event.data);
+      const jobId = stringField(data, 'jobId');
+      if (jobId) workflow.endHandle(rootId, 'job', jobId);
+      onWorkStatusChange();
+      return;
+    }
+
+    if (type === 'tool-workflow/run-start') {
+      const data = asRecord(event.data);
+      const runId = stringField(data, 'runId');
+      if (runId) workflow.beginHandle(rootId, 'workflow', runId, title);
+      onWorkStatusChange();
+      return;
+    }
+
+    if (type === 'tool-workflow/run-end') {
+      const data = asRecord(event.data);
+      const runId = stringField(data, 'runId');
+      if (runId) workflow.endHandle(rootId, 'workflow', runId);
+      onWorkStatusChange();
+      return;
+    }
+
+    if (type === 'agent/inbox/spliced') {
+      const data = asRecord(event.data);
+      const inserted = Array.isArray(data?.inserted) ? data.inserted : [];
+      if (inserted.length > 0) {
+        workflow.noteInbox(rootId, `${actorId}:inbox`, true, title);
+        onWorkStatusChange();
+      }
+      return;
+    }
+
+    if (type === 'turn/end') {
+      const reason = (
+        event.data as
+          | { reason?: { kind?: unknown; reason?: { kind?: unknown }; error?: { message?: unknown } } }
+          | undefined
+      )?.reason;
+      const kind = typeof reason?.kind === 'string' ? reason.kind : '';
+      const cancelKind = typeof reason?.reason?.kind === 'string' ? reason.reason.kind : '';
+
+      if (child) {
+        workflow.closeTurn(rootId, actorId, null);
+        if (kind === 'error' || kind === 'max-tokens' || kind === 'timeout') {
+          workflow.flashSubagentError(rootId, title);
+        }
+        onWorkStatusChange();
+        return;
+      }
+
+      if (kind === 'aborted' || kind === 'blocked' || kind === 'forked' || kind === 'interrupted') {
+        if (cancelKind === 'parent') {
+          workflow.closeTurn(rootId, actorId, null);
+        } else {
+          workflow.closeTurn(rootId, actorId, 'idle');
+        }
+        onWorkStatusChange();
+        return;
+      }
+
+      if (kind === 'completed') {
+        workflow.closeTurn(rootId, actorId, 'completed');
+        onWorkStatusChange();
+        return;
+      }
+
+      if (kind === 'error' || kind === 'max-tokens' || kind === 'timeout') {
+        workflow.closeTurn(rootId, actorId, kind === 'max-tokens' ? 'truncated' : 'error');
+        onWorkStatusChange();
       }
     }
   };
 
+  const handleSubagentStart = (payload: unknown): void => {
+    const record = asRecord(payload);
+    const runId = stringField(record, 'runId');
+    const childId = stringField(record, 'id');
+    const parentSessionId = stringField(record, 'parentSessionId');
+    if (!runId || !parentSessionId) return;
+    if (childId) {
+      tree.remember({ id: childId, parentSession: parentSessionId, origin: 'subagent' });
+    }
+    const rootId = tree.resolveRootId(parentSessionId);
+    workflow.beginHandle(rootId, 'subagent', runId, tree.get(rootId)?.title ?? null);
+    onWorkStatusChange();
+  };
+
+  const handleSubagentEnd = (payload: unknown): void => {
+    const record = asRecord(payload);
+    const runId = stringField(record, 'runId');
+    const parentSessionId = stringField(record, 'parentSessionId');
+    const childId = stringField(record, 'id');
+    if (!runId) return;
+    const rootId = tree.resolveRootId(parentSessionId ?? childId ?? runId);
+    workflow.endHandle(rootId, 'subagent', runId);
+    const stopReason = stringField(record, 'stopReason');
+    if (stopReason === 'error' || stopReason === 'max-tokens' || stopReason === 'refusal') {
+      workflow.flashSubagentError(rootId, tree.get(rootId)?.title ?? null);
+    }
+    onWorkStatusChange();
+  };
+
   ctx.effect(() => {
     const offSession = ctx.on('session/event', handleSessionEvent);
+    const offs = [
+      listen(ctx, 'agent/status', (payload) => {
+        const record = asRecord(payload);
+        const actorId = agentSessionId(payload);
+        const status = stringField(record, 'status');
+        if (!actorId || (status !== 'running' && status !== 'idle')) return;
+        const rootId = tree.resolveRootId(actorId);
+        workflow.setAgentRunning(rootId, actorId, status === 'running', tree.get(rootId)?.title ?? null);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'agent/created', (payload) => {
+        const actorId = agentSessionId(payload);
+        if (!actorId) return;
+        const agent = asRecord(asRecord(payload)?.agent);
+        const session = asRecord(agent?.session) as HostSessionLike | undefined;
+        if (session) rememberSession(session);
+        const rootId = tree.resolveRootId(actorId);
+        workflow.setAgentRunning(rootId, actorId, true, tree.get(rootId)?.title ?? null);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'agent/disposed', (payload) => {
+        const actorId = agentSessionId(payload);
+        if (!actorId) return;
+        const rootId = tree.resolveRootId(actorId);
+        workflow.setAgentRunning(rootId, actorId, false, tree.get(rootId)?.title ?? null);
+        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'agent/inbox/inserted', (payload) => {
+        const actorId = agentSessionId(payload);
+        if (!actorId) return;
+        const rootId = tree.resolveRootId(actorId);
+        workflow.noteInbox(rootId, `${actorId}:inbox`, true, tree.get(rootId)?.title ?? null);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'agent/inbox/claimed', (payload) => {
+        const actorId = agentSessionId(payload);
+        if (!actorId) return;
+        const rootId = tree.resolveRootId(actorId);
+        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'agent/inbox/discarded', (payload) => {
+        const actorId = agentSessionId(payload);
+        if (!actorId) return;
+        const rootId = tree.resolveRootId(actorId);
+        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        onWorkStatusChange();
+      }),
+      listen(ctx, 'subagent/start', handleSubagentStart),
+      listen(ctx, 'subagent/end', handleSubagentEnd),
+    ];
+
     const watchdog = setInterval(() => {
-      const pendingSessions = new Set(queue.list().map((item) => item.sessionId));
-      const expired = workStatus.expireStale(Date.now(), staleMs, (sessionId) => {
-        if (pendingSessions.has(sessionId)) return true;
-        return (inFlightTools.get(sessionId)?.size ?? 0) > 0;
-      });
-      if (expired.length > 0) onWorkStatusChange();
+      const pendingSessions = new Set(queue.list().map((item) => tree.resolveRootId(item.sessionId)));
+      const expired = workflow.expireStale(Date.now(), staleMs);
+      if (expired.length > 0 || pendingSessions.size > 0) onWorkStatusChange();
     }, watchdogTickMs);
     watchdog.unref?.();
+
     const offError = ctx.on('agent/error', (payload) => {
       const err = payload?.error;
       const message = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err ?? '未知错误');
       onNotify({
         kind: 'error',
-        id: `notify_agent_${randomUUID()}`,
+        id: `notify_agent_${Date.now()}`,
         sessionId: null,
         sessionTitle: null,
         message,
       });
     });
+
     return () => {
       offSession();
       offError();
+      for (const off of offs) off();
       clearInterval(watchdog);
-      for (const timer of settleTimers.values()) clearTimeout(timer);
-      settleTimers.clear();
-      for (const timer of terminalTimers.values()) clearTimeout(timer);
-      terminalTimers.clear();
+      workflow.dispose();
     };
   }, 'tensuu-pet: session watch');
+}
+/** 把宽限结束事件映射为系统通知帧。 */
+export function settledEventToNotify(event: RootSettledEvent, id: string): NotifyFrame | null {
+  if (event.outcome === 'completed') {
+    return {
+      kind: 'done',
+      id,
+      sessionId: event.sessionId,
+      sessionTitle: event.sessionTitle,
+      replyText: event.replyText,
+    };
+  }
+  if (event.outcome === 'truncated') {
+    return {
+      kind: 'truncated',
+      id,
+      sessionId: event.sessionId,
+      sessionTitle: event.sessionTitle,
+    };
+  }
+  return {
+    kind: 'error',
+    id,
+    sessionId: event.sessionId,
+    sessionTitle: event.sessionTitle,
+    message: '',
+  };
 }

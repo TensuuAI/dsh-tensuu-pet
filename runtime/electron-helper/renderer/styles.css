@@ -37,7 +37,7 @@ body {
 /* ===== 悬浮工作交互卡片 ===== */
 .work-card {
   width: 400px;
-  max-height: 390px;
+  max-height: min(520px, calc(100vh - 220px));
   display: flex;
   flex-direction: column;
   background: rgba(18, 22, 31, 0.94);
@@ -194,6 +194,8 @@ body {
 }
 
 .card-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 10px 12px;
   overflow-y: auto;
   display: flex;
@@ -644,6 +646,101 @@ body {
     transform: scale(1.12);
     opacity: 0;
   }
+}
+
+.workflow-badges {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 5;
+  max-width: 168px;
+}
+
+.workflow-badge-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 22, 31, 0.9);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+}
+
+.workflow-badge-row.waiting {
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fde68a;
+}
+
+.workflow-badge-row.completed_unread {
+  border-color: rgba(34, 197, 94, 0.65);
+  color: #bbf7d0;
+}
+
+.workflow-badge-row.error_unread {
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fecaca;
+}
+
+.workflow-badge-row.running {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.workflow-badge-row.running.flash-error {
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+  animation: workflowFlashError 420ms ease-in-out 3;
+}
+
+@keyframes workflowFlashError {
+  0%,
+  100% {
+    background: rgba(18, 22, 31, 0.9);
+  }
+  50% {
+    background: rgba(127, 29, 29, 0.92);
+  }
+}
+
+.workflow-group {
+  margin-top: 10px;
+}
+
+.workflow-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+
+.workflow-root-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.workflow-root-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .pet-corner-badge {

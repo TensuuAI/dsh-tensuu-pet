@@ -31,6 +31,12 @@ export const STATE_POLL_MAX_WAIT_MS = 10_000;
 /** 终态工作状态（完成/出错）在气泡中的停留时长（毫秒）。 */
 export const TERMINAL_STATUS_TTL_MS = 8_000;
 
+/** 根会话进入已完成/异常未读前的统一宽限（毫秒）。单会话与多子代理共用。 */
+export const WORKFLOW_SETTLE_MS = 4_000;
+
+/** 子代理异常在「处理中」里的短暂闪示时长（毫秒）。 */
+export const SUBAGENT_ERROR_FLASH_MS = 2_500;
+
 /** 非终态工作状态在无新事件且无在途工具时的回收时限（毫秒）。 */
 export const WORK_STATUS_STALE_MS = 5 * 60 * 1000;
 

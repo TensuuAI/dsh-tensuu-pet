@@ -19,6 +19,7 @@
   const petVideoEl = document.getElementById('pet-video');
   const attentionRingEl = document.getElementById('attention-ring');
   const petCornerBadgeEl = document.getElementById('pet-corner-badge');
+  const workflowBadgesEl = document.getElementById('workflow-badges');
   const contextMenuEl = document.getElementById('context-menu');
 
   const picker = new window.TensuuAnimationPicker();
@@ -41,7 +42,18 @@
       hideOnFullscreen: true,
       automationSilent: false,
     },
-    workStatus: { state: null, task: null, sessionId: null, sessionTitle: null, updatedAtMs: 0 },
+    workStatus: {
+      state: null,
+      task: null,
+      sessionId: null,
+      sessionTitle: null,
+      updatedAtMs: 0,
+      waitingCount: 0,
+      runningCount: 0,
+      errorUnreadCount: 0,
+      completedUnreadCount: 0,
+      roots: [],
+    },
     pendingQueue: [],
   };
 
@@ -167,6 +179,7 @@
       }
     };
     collect(petStageEl);
+    if (workflowBadgesEl && !workflowBadgesEl.classList.contains('hidden')) collect(workflowBadgesEl);
     if (!bubbleWrapEl.classList.contains('hidden')) collect(statusBubbleEl);
     if (cardOpen) collect(workCardEl);
     if (menuOpen) collect(contextMenuEl);
@@ -229,11 +242,44 @@
     syncDragAlign();
   }
 
+  const WORKFLOW_BADGE_ROWS = [
+    { key: 'waitingCount', bucket: 'waiting', label: '待处理' },
+    { key: 'completedUnreadCount', bucket: 'completed_unread', label: '已完成' },
+    { key: 'errorUnreadCount', bucket: 'error_unread', label: '异常未读' },
+    { key: 'runningCount', bucket: 'running', label: '处理中' },
+  ];
+
+  function renderWorkflowBadges() {
+    if (!workflowBadgesEl) return;
+    const ws = state.workStatus || {};
+    workflowBadgesEl.innerHTML = '';
+    let visible = 0;
+    const flashing =
+      Array.isArray(ws.roots) && ws.roots.some((item) => item.bucket === 'running' && item.state === 'error');
+    for (const row of WORKFLOW_BADGE_ROWS) {
+      const count = Number(ws[row.key]) || 0;
+      if (count <= 0) continue;
+      visible += 1;
+      const item = document.createElement('div');
+      item.className = `workflow-badge-row ${row.bucket}${row.bucket === 'running' && flashing ? ' flash-error' : ''}`;
+      item.textContent = `${count} ${row.label}`;
+      workflowBadgesEl.appendChild(item);
+    }
+    workflowBadgesEl.classList.toggle('hidden', visible === 0);
+  }
+
   function renderBubbleAndBadges() {
     const count = state.pendingQueue.length;
     const ws = state.workStatus || {};
     const activeState = ws.state;
-    const showBubble = count > 0 || Boolean(activeState);
+    const bucketTotal =
+      (Number(ws.waitingCount) || 0) +
+      (Number(ws.runningCount) || 0) +
+      (Number(ws.errorUnreadCount) || 0) +
+      (Number(ws.completedUnreadCount) || 0);
+    const showBubble = count > 0 || Boolean(activeState) || bucketTotal > 0;
+
+    renderWorkflowBadges();
 
     if (!showBubble) {
       bubbleWrapEl.classList.add('hidden');
@@ -255,14 +301,12 @@
     if (count > 0) {
       bubbleBadgeEl.textContent = String(count);
       bubbleBadgeEl.classList.remove('hidden');
-      petCornerBadgeEl.textContent = String(count);
-      petCornerBadgeEl.classList.remove('hidden');
       attentionRingEl.classList.remove('hidden');
     } else {
       bubbleBadgeEl.classList.add('hidden');
-      petCornerBadgeEl.classList.add('hidden');
       attentionRingEl.classList.add('hidden');
     }
+    petCornerBadgeEl.classList.add('hidden');
   }
 
   function renderAll() {

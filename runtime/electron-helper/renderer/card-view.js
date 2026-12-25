@@ -184,6 +184,7 @@
         box.appendChild(el('div', 'option-desc', `当前进度：${workStatus.task}`));
       }
       body.appendChild(box);
+      this.appendRootGroups(body, workStatus);
       this.container.appendChild(body);
 
       const footer = el('div', 'card-footer');
@@ -198,6 +199,30 @@
       revealBtn.addEventListener('click', () => this.callbacks.onRevealHost());
       footer.appendChild(revealBtn);
       this.container.appendChild(footer);
+    }
+
+    appendRootGroups(body, workStatus) {
+      const roots = Array.isArray(workStatus?.roots) ? workStatus.roots : [];
+      if (roots.length === 0) return;
+      const groups = [
+        { bucket: 'waiting', label: '待处理' },
+        { bucket: 'completed_unread', label: '已完成' },
+        { bucket: 'error_unread', label: '异常未读' },
+        { bucket: 'running', label: '处理中' },
+      ];
+      for (const group of groups) {
+        const items = roots.filter((item) => item.bucket === group.bucket);
+        if (items.length === 0) continue;
+        const wrap = el('div', 'workflow-group');
+        wrap.appendChild(el('div', 'workflow-group-title', `${items.length} ${group.label}`));
+        for (const item of items) {
+          const btn = el('button', 'workflow-root-btn', item.sessionTitle || item.sessionId);
+          btn.type = 'button';
+          btn.addEventListener('click', () => this.callbacks.onFocusSession(item.sessionId));
+          wrap.appendChild(btn);
+        }
+        body.appendChild(wrap);
+      }
     }
 
     renderApprovalBody(item) {

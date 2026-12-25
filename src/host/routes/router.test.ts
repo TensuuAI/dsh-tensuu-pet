@@ -100,6 +100,29 @@ describe('createRouteHandler', () => {
     assert.equal(focusRes.status, 200);
     assert.equal(getRevealCount(), 1);
     assert.equal(stateHub.snapshot().sections.focusSession.data?.sessionId, 'sess-42');
+
+    const marked: string[] = [];
+    const active: Array<string | null> = [];
+    const markDir = mkdtempSync(join(tmpdir(), 'tensuu-pet-router-mark-'));
+    tempDirs.push(markDir);
+    const handleMarked = createRouteHandler({
+      configStore: new ConfigStore(join(markDir, 'config.json'), noopLogger),
+      stateHub,
+      queue: new InteractionQueue(() => undefined),
+      onRevealHost: () => undefined,
+      onMarkRead: (sessionId) => marked.push(sessionId),
+      onActiveSession: (sessionId) => active.push(sessionId),
+    });
+    const markRes = await handleMarked(`${ROUTE_PREFIX}/mark-read`, 'POST', JSON.stringify({ sessionId: 'sess-42' }));
+    assert.equal(markRes.status, 200);
+    assert.deepEqual(marked, ['sess-42']);
+    const activeRes = await handleMarked(
+      `${ROUTE_PREFIX}/active-session`,
+      'POST',
+      JSON.stringify({ sessionId: 'root-1' }),
+    );
+    assert.equal(activeRes.status, 200);
+    assert.deepEqual(active, ['root-1']);
   });
 
   it('handles approval decision route end-to-end', async () => {

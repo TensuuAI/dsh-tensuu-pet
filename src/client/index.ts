@@ -5,6 +5,7 @@
  * 2. 在 `settings.section` 渲染桌宠开关、即时动作与实际生效的配置项。
  * @module @tensuuai/dsh-tensuu-pet/client
  */
+import { viewedRootSessionId, type ClientSessionList } from './active-session.ts';
 import { PACKAGE_ID, ROUTE_PREFIX } from '../shared/constants.ts';
 import {
   PET_SIZE_MAX_PERCENT,
@@ -35,7 +36,12 @@ interface ClientContext {
   };
   effect(callback: () => void | (() => void), label?: string): () => void;
   get(service: 'uiWorkspace'): { openSession?: (sessionId: string) => void } | undefined;
-  get(service: 'sessions'): { list?: () => ClientSessionRecord[]; sessions?: ClientSessionRecord[] } | undefined;
+  get(service: 'sessions'):
+    | {
+        list?: () => ClientSessionList | ClientSessionRecord[];
+        sessions?: ClientSessionRecord[];
+      }
+    | undefined;
   get(service: string): unknown;
 }
 
@@ -282,8 +288,14 @@ function ensureSizeSliderStyle(): void {
 /** 从客户端 sessions 服务提取 `{ sessionId: title }` 映射。 */
 function collectSessionTitles(ctx: ClientContext): Record<string, string> {
   const service = ctx.get('sessions');
-  const rawList =
-    typeof service?.list === 'function' ? service.list() : Array.isArray(service?.sessions) ? service.sessions : [];
+  const listed = typeof service?.list === 'function' ? service.list() : service?.sessions;
+  const rawList = Array.isArray(listed)
+    ? listed
+    : listed && typeof listed === 'object' && 'byId' in listed && listed.byId
+      ? Object.values(listed.byId)
+      : Array.isArray(service?.sessions)
+        ? service.sessions
+        : [];
   const titles: Record<string, string> = {};
   for (const item of rawList) {
     const id = item?.id ?? item?.header?.id;
@@ -350,12 +362,47 @@ function applyClient(ctx: ClientContext): void {
       }
     };
 
+    let lastViewedRoot: string | null | undefined;
+    const reportViewedRoot = async (): Promise<void> => {
+      try {
+        const service = ctx.get('sessions');
+        const listed = typeof service?.list === 'function' ? service.list() : service?.sessions;
+        const rootId = viewedRootSessionId(
+          (listed ?? null) as ClientSessionList | null,
+          document.visibilityState,
+          document.hasFocus(),
+        );
+        if (rootId === lastViewedRoot) return;
+        lastViewedRoot = rootId;
+        await fetch(`${ROUTE_PREFIX}/active-session`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: rootId }),
+          signal: controller.signal,
+        });
+      } catch {
+        /* 连接中断时静默忽略 */
+      }
+    };
+
     const titleTimer = setInterval(() => void syncTitles(), 10_000);
+    const viewTimer = setInterval(() => void reportViewedRoot(), 1500);
+    const onViewChange = () => {
+      void reportViewedRoot();
+    };
+    document.addEventListener('visibilitychange', onViewChange);
+    window.addEventListener('focus', onViewChange);
+    window.addEventListener('blur', onViewChange);
     void pollLoop();
+    void reportViewedRoot();
 
     return () => {
       disposed = true;
       clearInterval(titleTimer);
+      clearInterval(viewTimer);
+      document.removeEventListener('visibilitychange', onViewChange);
+      window.removeEventListener('focus', onViewChange);
+      window.removeEventListener('blur', onViewChange);
       controller.abort();
     };
   }, 'tensuu-pet: headless client jump bridge');

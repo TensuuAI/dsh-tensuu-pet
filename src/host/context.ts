@@ -23,6 +23,7 @@ export interface HostSessionHeaderLike {
   readonly id?: string;
   readonly title?: string;
   readonly origin?: string;
+  readonly parentSession?: string;
   readonly delegationDepth?: number;
 }
 
@@ -64,6 +65,7 @@ export interface HostAgentsService {
 /** DSH 宿主 `sessions` 注册表的最小视图。 */
 export interface HostSessionsService {
   get?(sessionId: string): HostSessionLike | undefined;
+  list?(): readonly HostSessionLike[];
 }
 
 /** DSH 宿主 `connection` 服务的最小视图（用于拼接已鉴权站点地址）。 */
@@ -112,6 +114,7 @@ export interface HostContext {
     listener: (payload: { readonly error?: unknown } | undefined) => void,
     options?: HostListenerOptions,
   ): () => void;
+  on(event: string, listener: (...args: never[]) => void, options?: HostListenerOptions): () => void;
 }
 
 /** 宿主是否为 DSH Electron 桌面应用。 */

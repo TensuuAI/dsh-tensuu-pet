@@ -8,10 +8,11 @@ import type { HostSessionLike } from '../context.ts';
 /** 回复文本缓存上限（字符数），用于完成通知正文摘要。 */
 const MAX_ASSISTANT_REPLY_CHARS = 2000;
 
-/** 判定该会话的事件是否应推送到桌宠（子代理与深层委派不打扰用户）。 */
+/** 判定该会话是否为用户可见根会话；子代理事件仍会进入观察器，但会归到根上。 */
 export function shouldTrackSession(session: HostSessionLike | undefined): boolean {
   const header = session?.header;
   if (!header) return true;
+  if (header.origin === 'side' || header.origin === 'rewind') return true;
   if (header.origin === 'subagent') return false;
   if (
     typeof header.delegationDepth === 'number' &&

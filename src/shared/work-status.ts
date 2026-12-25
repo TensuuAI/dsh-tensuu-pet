@@ -1,5 +1,5 @@
 /**
- * 六档工作状态定义、展示优先级与默认状态文案。
+ * 六档工作状态定义、根会话四类计数与默认状态文案。
  * @module @tensuuai/dsh-tensuu-pet/shared/work-status
  */
 
@@ -29,16 +29,58 @@ export const DEFAULT_WORK_STATUS_TEXTS: Readonly<Record<WorkStatusState, string>
   error: '执行遇到异常，请查看',
 };
 
+/** 根会话互斥展示桶：待处理 > 处理中 > 异常未读 > 已完成。 */
+export const ROOT_BUCKETS = ['waiting', 'running', 'error_unread', 'completed_unread'] as const;
+
+/** 根会话展示桶。 */
+export type RootBucket = (typeof ROOT_BUCKETS)[number];
+
+/** 桌宠卡片里的一条根会话摘要。 */
+export interface RootSessionView {
+  readonly sessionId: string;
+  readonly sessionTitle: string | null;
+  readonly bucket: RootBucket;
+  readonly state: WorkStatusState | null;
+  readonly task: string | null;
+  readonly reactivated: boolean;
+}
+
 /** 暴露给桌面渲染端的工作状态快照。 */
 export interface WorkStatusSnapshot {
-  /** 当前展示主档位；null 表示所有会话均为空闲。 */
+  /** 当前展示主档位；null 表示所有根会话均为空闲。 */
   readonly state: WorkStatusState | null;
   /** 具体工具或 todo 进度描述；null 时由渲染端回落 DEFAULT_WORK_STATUS_TEXTS。 */
   readonly task: string | null;
-  /** 对应会话 ID；空闲时为 null。 */
+  /** 对应根会话 ID；空闲时为 null。 */
   readonly sessionId: string | null;
-  /** 对应会话标题；未知或空闲时为 null。 */
+  /** 对应根会话标题；未知或空闲时为 null。 */
   readonly sessionTitle: string | null;
   /** 最近一次状态变化时间戳（毫秒）。 */
   readonly updatedAtMs: number;
+  /** 待处理根会话数（提问或审批）。 */
+  readonly waitingCount: number;
+  /** 处理中根会话数（含子代理、Team、Job、工作流与 4 秒宽限）。 */
+  readonly runningCount: number;
+  /** 异常未读根会话数。 */
+  readonly errorUnreadCount: number;
+  /** 已完成未读根会话数。 */
+  readonly completedUnreadCount: number;
+  /** 当前非空闲根会话列表，供卡片分组展示。 */
+  readonly roots: readonly RootSessionView[];
+}
+
+/** 空闲快照，供状态中枢初始化。 */
+export function emptyWorkStatusSnapshot(): WorkStatusSnapshot {
+  return {
+    state: null,
+    task: null,
+    sessionId: null,
+    sessionTitle: null,
+    updatedAtMs: 0,
+    waitingCount: 0,
+    runningCount: 0,
+    errorUnreadCount: 0,
+    completedUnreadCount: 0,
+    roots: [],
+  };
 }
