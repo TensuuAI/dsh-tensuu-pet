@@ -68,9 +68,9 @@
 
 - **模型提问桌面直答（`ask_user_question`）**：与 DSH 主界面并发监听 `user-questions/request`，支持单选、多选、自定义输入、多题批次、`plan-review` 方案详情与高风险确认；支持无 Web 在线时独立兜底、自动延长阻塞超时（`holdTimeout`），以及超时转入 `continued` 后的补答（`ctx.userQuestions.answer`）。默认采用**非打扰模式**（`autoExpandCard: false`：闪烁提醒环 + 红点角标，点击气泡或桌宠展开卡片）。
 - **工具权限桌面直批（`approval/request`）**：并发接管工具权限审批请求，Web 离线时自动由桌宠接力，在浮卡内一键「批准本次（`allowed-once`）」或「拒绝（`rejected`）」，状态气泡仅显示工具名与摘要，不泄露敏感参数。
-- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡；没有工具在跑时，气泡显示当前会话待办，工具执行中改显示脱敏后的工具摘要，结束后再回到待办。工作状态动画会循环播放，偶发停在最后一帧或加载失败时会自动续播或重新同步。空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，也支持安静空闲（只播待机呼吸）。
+- **六档工作状态联动与 115 份透明动画**：实时跟随会话事件切换 `thinking` / `working` / `result` / `waiting` / `success` / `error` 六档动作与状态气泡。工作流待办只包括需要人工介入的事项：会话提问、权限审批、`plan-review` 方案确认、超时后的续答，以及 CUA 高风险确认。底部气泡始终显示最新一条未处理人工待办，直到该项被处理；工具执行摘要和整树静止后的 4 秒宽限都不会清掉或盖住它。模型 `todo/write` 任务清单不是工作流待办，不会出现在气泡里。没有未处理人工待办时，气泡回到思考、工具摘要、完成或出错等正常状态文案。工作状态动画会循环播放，偶发停在最后一帧或加载失败时会自动续播或重新同步。空闲期间可按配置随机轮播完整保留的 **115 份透明 VP9-Alpha WebM 动画**，也支持安静空闲（只播待机呼吸）。
 - **桌面存在感与可靠性**：同一会话只保留最新一条系统通知；非终态工作状态若长时间没有新事件会自动回收；同一台机器只显示一只桌宠。宿主启动 helper 后会等待通信握手与窗口显示；单实例待命进程会保持存活，主实例退出后接管建窗。右键菜单和系统托盘可开关全屏隐藏、窗口置顶、安静空闲。
-- **多会话并发待办队列**：多个会话同时等待提问或审批时，在桌宠与气泡上展示待办总数红点，并在卡片顶部提供多会话标签切换，逐一处理清空。
+- **多会话并发待办队列**：多个会话同时等待提问、审批、方案确认、续答或高风险确认时，在桌宠与气泡上展示待办总数红点，并在卡片顶部提供多会话标签切换，逐一处理清空。
 - **统一根会话工作流与四类角标**：子代理和嵌套子代理归到可见根会话；`side` / `rewind` 保持独立。父回合结束但子任务仍在跑时，根会话继续显示「处理中」，不会提前报「已完成」。整棵树静止后再等 **4 秒**，才进入「已完成」或「有异常」并发送一次通知。打开对应会话、聚焦查看，或收到真人用户消息后，未读会清掉。子代理异常只让「处理中」短暂闪红，不记入「有异常」，也不发完成/失败通知。气泡上方叠放四类计数：`待处理` / `已完成` / `有异常` / `处理中`。打开工作卡片时角标会隐藏，避免挡住关闭按钮。
 - **角标与状态气泡对齐（`badgeAlign`）**：`right`（默认）保持当前靠右落点；`center` 对齐人物动画水平中线；`left` 把居右位置沿同一中线镜像。思考、执行、完成、出错、等待批准等状态气泡与四类角标一起移动。
 - **系统原生通知与一键跳回原会话**：提问、审批、任务完成、报错与截断均发送系统通知；通过极简无头客户端跳转桥（`lib/client.js`），点击卡片「跳转原会话 ↗」或通知即可唤起 DSH 并切回对应会话。
@@ -100,23 +100,33 @@
   <img src="docs/images/preview/drag-float.gif" width="132" alt="被鼠标拖拽悬空反馈" title="拖拽悬空反馈" />
 </p>
 
-**会话待办气泡与右键开关**
+**工作流待办气泡与右键开关**
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pet-todo-bubble.png" width="280" alt="气泡显示当前会话待办" /><br />
-      <sub>没有工具在跑时，气泡显示当前待办「核对发布说明」</sub>
+      <img src="docs/images/pet-todo-bubble.png" width="280" alt="气泡显示最新一条人工待办" /><br />
+      <sub>有未处理提问时，气泡显示最新人工待办「要继续执行吗？」</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pet-tool-summary.png" width="280" alt="工具执行中显示脱敏摘要" /><br />
-      <sub>工具执行中改为「读取 README.md」</sub>
+      <img src="docs/images/pet-tool-summary.png" width="280" alt="工具执行中仍保留人工待办气泡" /><br />
+      <sub>工具仍在执行时，气泡继续显示人工待办，不被工具摘要盖住</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pet-todo-restored.png" width="280" alt="工具结束后恢复待办气泡" /><br />
-      <sub>工具结束后恢复显示当前待办</sub>
+      <img src="docs/images/pet-todo-restored.png" width="280" alt="整树静止后仍保留审批待办" /><br />
+      <sub>整树静止并经过宽限后，未处理的「等待批准：bash」仍留在气泡上</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-human-todo-plan-review.png" width="280" alt="方案确认待办气泡" /><br />
+      <sub>方案确认显示为「方案确认：采用这版发布方案吗？」</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-human-todo-model-list-hidden.png" width="280" alt="模型任务清单不进入气泡" /><br />
+      <sub>模型 <code>todo/write</code> 清单不是工作流待办，气泡保持「思考中…」</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/pet-context-menu.png" width="280" alt="右键菜单中的安静空闲、置顶与全屏隐藏" /><br />

@@ -68,9 +68,9 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 
 - **Direct Answer for Model Questions (`ask_user_question`)**: Intercepts `user-questions/request` in parallel with the DSH Web UI, supporting single-select, multi-select, custom free-text input, multi-question batches, `plan-review` details, and high-risk confirmations. Works even when DSH Web is offline (`NO_PROVIDER` fallback), extends blocking timeouts automatically (`holdTimeout`), and supports late answers for timed-out `continued` questions via `ctx.userQuestions.answer`. Defaults to non-intrusive mode (`autoExpandCard: false`: pulsing ring + badge count, click to expand).
 - **Direct Tool Permission Approval (`approval/request`)**: Races alongside the DSH Web UI (and takes over gracefully when Web returns `unavailable`), allowing one-click `allowed-once` or `rejected` decisions from the desktop card while keeping sensitive tool arguments out of the status bubble.
-- **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. When no tool is running, the bubble shows the current session todo; while a tool is running it switches to a secret-safe tool summary, then returns to the todo. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
+- **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. A workflow todo is only an item that needs a person: a session question, a tool approval, a `plan-review` confirmation, a continued question after timeout, or a CUA high-risk confirmation. The bottom bubble always shows the latest unresolved human todo and keeps it until that item is handled; a tool summary or the 4s idle settle does not clear or cover it. The model's `todo/write` checklist is not a workflow todo and is not shown in the bubble. After every human todo is handled, the bubble returns to normal status text such as thinking, a tool summary, done, or error. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
 - **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. After launch, the host waits for the helper handshake and a visible window; a standby helper stays alive and re-enters the handshake timer when it takes over. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
-- **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions or approvals.
+- **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions, approvals, plan reviews, continued questions, or high-risk confirmations.
 - **Unified Root-Session Workflow & Four Stacked Badges**: Subagent and nested-subagent events roll up to the visible root; `side` and `rewind` stay separate. If a parent turn ends while a child is still running, the root stays **Running** and does not announce completion early. After the whole tree is idle, a **4s** settle window must pass before the root becomes **Done** or **Error** and sends one notification. Opening or focusing that session, or receiving a real user message, clears unread. A subagent error only flashes **Running** briefly; it does not create an **Error** unread or a completion/error alert. Four counters stack above the bubble: `Waiting` / `Done` / `Error` / `Running` (`待处理` / `已完成` / `有异常` / `处理中`). Opening the work card hides the badges so they do not cover the close button.
 - **Badge and Status-Bubble Alignment (`badgeAlign`)**: `right` (default) keeps the current right-side placement; `center` aligns to the character animation midline; `left` mirrors the right placement across that same midline. Thinking, working, completed, error, and waiting-approval bubbles move together with the four badges.
 - **Native OS Notifications & One-Click Session Jump**: Sends native notifications on questions, approvals, completion, errors, and truncation; pairs with a tiny zero-DOM client bridge (`lib/client.js`) so clicking "Jump to session" or a notification brings DSH forward and opens the originating session.
@@ -100,23 +100,33 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
   <img src="docs/images/preview/drag-float.gif" width="132" alt="drag float" title="drag float" />
 </p>
 
-**Session Todo Bubble & Context Menu**
+**Workflow Todo Bubble & Context Menu**
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pet-todo-bubble.png" width="280" alt="Bubble showing the current session todo" /><br />
-      <sub>With no tool running, the bubble shows the current todo</sub>
+      <img src="docs/images/pet-todo-bubble.png" width="280" alt="Bubble showing the latest human todo" /><br />
+      <sub>While a question is pending, the bubble shows the latest human todo</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/pet-tool-summary.png" width="280" alt="Bubble showing a secret-safe tool summary" /><br />
-      <sub>While a tool is running, the bubble switches to the tool summary</sub>
+      <img src="docs/images/pet-tool-summary.png" width="280" alt="Human todo stays visible while a tool is running" /><br />
+      <sub>A running tool does not replace the pending human todo with a tool summary</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/pet-todo-restored.png" width="280" alt="Bubble restored to the current todo" /><br />
-      <sub>After the tool finishes, the bubble returns to the current todo</sub>
+      <img src="docs/images/pet-todo-restored.png" width="280" alt="Approval todo remains after the idle settle window" /><br />
+      <sub>After the tree is idle and the settle window passes, an unresolved approval stays on the bubble</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-human-todo-plan-review.png" width="280" alt="Plan-review todo bubble" /><br />
+      <sub>A plan review is shown as a human todo on the bubble</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-human-todo-model-list-hidden.png" width="280" alt="Model checklist is not shown as a workflow todo" /><br />
+      <sub>The model's <code>todo/write</code> checklist is not a workflow todo; the bubble stays on thinking</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/pet-context-menu.png" width="280" alt="Context menu toggles for quiet idle, always-on-top, and hide-on-fullscreen" /><br />
