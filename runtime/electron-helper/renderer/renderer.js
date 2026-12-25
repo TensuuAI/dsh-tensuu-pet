@@ -250,7 +250,7 @@
   const WORKFLOW_BADGE_ROWS = [
     { key: 'waitingCount', bucket: 'waiting', label: '待处理' },
     { key: 'completedUnreadCount', bucket: 'completed_unread', label: '已完成' },
-    { key: 'errorUnreadCount', bucket: 'error_unread', label: '异常未读' },
+    { key: 'errorUnreadCount', bucket: 'error_unread', label: '有异常' },
     { key: 'runningCount', bucket: 'running', label: '处理中' },
   ];
 
@@ -292,8 +292,35 @@
     return { left: right - width, right, width, top: 0, bottom: 0, height: 0 };
   }
 
+  function alignedStackLeft(width, align, axis, rightEdge) {
+    if (align === 'center') return axis - width / 2;
+    if (align === 'left') return axis - (rightEdge - axis);
+    return rightEdge - width;
+  }
+
+  function clampStackLeft(left, width) {
+    return Math.max(8, Math.min(left, window.innerWidth - width - 8));
+  }
+
+  /** 气泡默认贴右；居中和居左与角标共用人物中线。居右不改当前落点。 */
+  function positionStatusBubble() {
+    if (!bubbleWrapEl) return;
+    bubbleWrapEl.style.transform = '';
+    if (bubbleWrapEl.classList.contains('hidden')) return;
+    const bubble = statusBubbleEl.getBoundingClientRect();
+    const petBox = petVideoEl.getBoundingClientRect();
+    if (!(bubble.width > 0) || !(petBox.width > 0)) return;
+    const align = badgeAlignOf();
+    if (align === 'right') return;
+    const canvas = animationCanvasRect();
+    const axis = petBox.left + petBox.width / 2;
+    const left = clampStackLeft(alignedStackLeft(bubble.width, align, axis, canvas.right), bubble.width);
+    bubbleWrapEl.style.transform = `translateX(${Math.round(left - bubble.left)}px)`;
+  }
+
   /** 居右保持画布右缘；居中对齐人物中线；居左把居右位置沿人物中线镜像。 */
   function positionWorkflowBadges() {
+    positionStatusBubble();
     if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
     const petBox = petVideoEl.getBoundingClientRect();
     const badges = workflowBadgesEl.getBoundingClientRect();
@@ -303,15 +330,13 @@
     const gap = 9;
     const axis = petBox.left + petBox.width / 2;
     const rightEdge = canvas.right;
-    let left = rightEdge - badges.width;
-    if (align === 'center') left = axis - badges.width / 2;
-    else if (align === 'left') left = axis - (rightEdge - axis);
+    let left = alignedStackLeft(badges.width, align, axis, rightEdge);
     const bubbleRect = statusBubbleEl.getBoundingClientRect();
     const bubbleVisible = !bubbleWrapEl.classList.contains('hidden') && bubbleRect.width > 0 && bubbleRect.height > 0;
     const bubbleTop = bubbleVisible ? bubbleRect.top : petBox.top;
     const clearTop = Math.min(bubbleTop, petBox.top);
     let top = clearTop - gap - badges.height;
-    left = Math.max(8, Math.min(left, window.innerWidth - badges.width - 8));
+    left = clampStackLeft(left, badges.width);
     top = Math.max(8, top);
     workflowBadgesEl.classList.remove('align-left', 'align-center', 'align-right');
     workflowBadgesEl.classList.add(`align-${align}`);
@@ -334,6 +359,7 @@
 
     if (!showBubble) {
       bubbleWrapEl.classList.add('hidden');
+      bubbleWrapEl.style.transform = '';
       attentionRingEl.classList.add('hidden');
       petCornerBadgeEl.classList.add('hidden');
       return;
@@ -358,6 +384,7 @@
       attentionRingEl.classList.add('hidden');
     }
     petCornerBadgeEl.classList.add('hidden');
+    positionWorkflowBadges();
   }
 
   function renderAll() {

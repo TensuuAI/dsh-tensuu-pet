@@ -105,7 +105,7 @@ const STRINGS = {
     sizeMedium: '中',
     sizeLarge: '大',
     badgeAlign: '角标对齐',
-    badgeAlignHint: '四类计数叠在气泡或桌宠上方。居右贴画布右缘，居中对齐人物中线，居左按居右位置相对人物中线镜像。',
+    badgeAlignHint: '状态气泡和四类计数一起对齐。居右保持当前位置，居中对齐人物中线，居左按居右位置相对人物中线镜像。',
     badgeAlignLeft: '居左',
     badgeAlignCenter: '居中',
     badgeAlignRight: '居右',
@@ -159,7 +159,7 @@ const STRINGS = {
     sizeLarge: 'Large',
     badgeAlign: 'Badge alignment',
     badgeAlignHint:
-      'The four counters sit above the bubble or pet. Right stays on the canvas edge, center follows the character midline, and left mirrors the right placement across that midline.',
+      'The status bubble and four counters share one alignment. Right stays where it is, center follows the character midline, and left mirrors the right placement across that midline.',
     badgeAlignLeft: 'Left',
     badgeAlignCenter: 'Center',
     badgeAlignRight: 'Right',

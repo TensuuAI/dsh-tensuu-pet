@@ -207,7 +207,7 @@
       const groups = [
         { bucket: 'waiting', label: '待处理' },
         { bucket: 'completed_unread', label: '已完成' },
-        { bucket: 'error_unread', label: '异常未读' },
+        { bucket: 'error_unread', label: '有异常' },
         { bucket: 'running', label: '处理中' },
       ];
       for (const group of groups) {
