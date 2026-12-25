@@ -454,6 +454,10 @@ app.whenReady().then(async () => {
         clearInterval(standbyTimer);
         standbyTimer = null;
         instanceLock.startHeartbeat();
+        // 接管后才会建窗并发 bridge ready；先通知宿主重新开始握手计时。
+        process.stdout.write(
+          `TENSUU_WINDOW:${JSON.stringify({ takingOver: true, standby: false, visible: false, loaded: false })}\n`,
+        );
         void bootDesktopPet();
       }
     }, 3_000);

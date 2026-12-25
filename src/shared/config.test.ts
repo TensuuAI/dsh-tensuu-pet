@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applyPetConfigPatch, defaultPetConfig, parsePetConfig } from './config.ts';
+import {
+  applyPetConfigPatch,
+  defaultPetConfig,
+  parsePetConfig,
+  petConfigPatchSchema,
+  type PetConfig,
+} from './config.ts';
 
 describe('PetConfig', () => {
   it('fills defaults and keeps autoExpandCard false (non-intrusive click-to-expand)', () => {
@@ -13,6 +19,70 @@ describe('PetConfig', () => {
     assert.equal(defaults.idleQuietMode, false);
     assert.equal(defaults.alwaysOnTop, true);
     assert.equal(defaults.hideOnFullscreen, true);
+  });
+
+  it('keeps every non-default field when applying a single-field patch', () => {
+    const parsed = parsePetConfig({
+      enabled: false,
+      petName: '测试桌宠',
+      sizePx: 440,
+      corner: 'top-left',
+      marginXPx: 12,
+      marginYPx: 16,
+      autoExpandCard: true,
+      notificationsEnabled: false,
+      clickSoundEnabled: false,
+      automationSilent: true,
+      trayEnabled: false,
+      confineToScreen: false,
+      idleRandomAnimations: false,
+      idleAnimationIntervalSec: 42,
+      idleQuietMode: true,
+      alwaysOnTop: false,
+      hideOnFullscreen: false,
+      revealScheme: 'tensuu',
+    });
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const current = parsed.config;
+    const defaults = defaultPetConfig();
+    for (const key of Object.keys(defaults) as (keyof PetConfig)[]) {
+      assert.notEqual(current[key], defaults[key], `${key} 必须先写成非默认值`);
+    }
+
+    const patches: Array<Partial<PetConfig>> = [
+      { enabled: true },
+      { petName: '另一只桌宠' },
+      { sizePx: 260 },
+      { corner: 'bottom-left' },
+      { marginXPx: 20 },
+      { marginYPx: 24 },
+      { autoExpandCard: false },
+      { notificationsEnabled: true },
+      { clickSoundEnabled: true },
+      { automationSilent: false },
+      { trayEnabled: true },
+      { confineToScreen: true },
+      { idleRandomAnimations: true },
+      { idleAnimationIntervalSec: 18 },
+      { idleQuietMode: false },
+      { alwaysOnTop: true },
+      { hideOnFullscreen: true },
+      { revealScheme: 'dsh' },
+    ];
+    for (const patch of patches) {
+      const key = Object.keys(patch)[0] as keyof PetConfig;
+      const result = applyPetConfigPatch(current, patch);
+      assert.equal(result.ok, true);
+      if (!result.ok) continue;
+      assert.equal(result.config[key], patch[key]);
+      for (const other of Object.keys(current) as (keyof PetConfig)[]) {
+        if (other === key) continue;
+        assert.equal(result.config[other], current[other], `${String(key)} 补丁不应改写 ${String(other)}`);
+      }
+    }
+
+    assert.deepEqual(petConfigPatchSchema.parse({ autoExpandCard: true }), { autoExpandCard: true });
   });
 
   it('preserves unrelated settings when toggling cards and notifications independently', () => {

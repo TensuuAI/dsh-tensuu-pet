@@ -23,6 +23,10 @@ export interface HelperChildOptions {
   readonly handleRoute: (url: string, method: string, body?: string, signal?: AbortSignal) => Promise<RouteResult>;
   readonly onUnexpectedExit: (code: number | null, signal: NodeJS.Signals | null) => void;
   readonly hostOrigin?: string;
+  /** 启动后等待 bridge ready 的时限；缺省 15 秒。 */
+  readonly handshakeTimeoutMs?: number;
+  /** bridge ready 后等待窗口可见的时限；缺省 30 秒。 */
+  readonly windowTimeoutMs?: number;
 }
 
 interface BridgeReadyMessage {
@@ -58,6 +62,8 @@ export class HelperChild {
   declare private readonly logger: HostLogger;
   declare private readonly handleRoute: HelperChildOptions['handleRoute'];
   declare private readonly inFlight: Set<AbortController>;
+  declare private readonly handshakeTimeoutMs: number;
+  declare private readonly windowTimeoutMs: number;
   declare private port: number | null;
   declare private stopping: boolean;
 
@@ -66,6 +72,8 @@ export class HelperChild {
     this.logger = options.logger;
     this.handleRoute = options.handleRoute;
     this.inFlight = new Set();
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 15_000;
+    this.windowTimeoutMs = options.windowTimeoutMs ?? 30_000;
     this.port = null;
     this.stopping = false;
 
@@ -86,7 +94,7 @@ export class HelperChild {
 
     this.child.stdin?.on('error', (error) => this.logger.warn?.(error.message));
     this.attachStreams(options.onUnexpectedExit);
-    this.armTimeout(15000, '通信握手', options.onUnexpectedExit);
+    this.armTimeout(this.handshakeTimeoutMs, '通信握手', options.onUnexpectedExit);
   }
 
   private armTimeout(ms: number, stage: string, onExit: HelperChildOptions['onUnexpectedExit']): void {
@@ -135,6 +143,15 @@ export class HelperChild {
               this.logger.info?.('[tensuu-pet] 桌宠 helper 正在待命，等待单实例锁');
               return;
             }
+            if (state.takingOver === true) {
+              // 待命进程抢到锁后重新进入启动流程，必须恢复握手时限，避免建窗前卡死却不再被回收。
+              this.loaded = false;
+              this.visible = false;
+              this.port = null;
+              this.armTimeout(this.handshakeTimeoutMs, '通信握手', onUnexpectedExit);
+              this.logger.info?.('[tensuu-pet] 桌宠 helper 开始接管，重新等待通信握手');
+              return;
+            }
             if (this.visible && this.port !== null) clearTimeout(this.deadline);
             this.logger.info?.(`[tensuu-pet] ${line}`);
           } catch {
@@ -153,7 +170,7 @@ export class HelperChild {
         if (msg.type === 'ready' && typeof msg.port === 'number' && Number.isFinite(msg.port)) {
           this.port = msg.port;
           clearTimeout(this.deadline);
-          if (!this.visible) this.armTimeout(30000, '窗口显示', onUnexpectedExit);
+          if (!this.visible) this.armTimeout(this.windowTimeoutMs, '窗口显示', onUnexpectedExit);
           this.logger.debug?.(`[tensuu-pet] electron helper bridge ready on 127.0.0.1:${msg.port}`);
           return;
         }
