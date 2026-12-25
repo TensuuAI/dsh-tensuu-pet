@@ -9,7 +9,7 @@ import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import Schema from '@deepseek-ai/schemastery';
-import { defaultPetConfig, PET_CORNERS, type PetConfig } from './shared/config.ts';
+import { BADGE_ALIGNS, defaultPetConfig, PET_CORNERS, type PetConfig } from './shared/config.ts';
 import { PLUGIN_NAME, ROUTE_PREFIX } from './shared/constants.ts';
 import { frameToNotification, type NotifyFrame } from './shared/notify.ts';
 import { ConfigStore } from './host/config-store.ts';
@@ -40,6 +40,7 @@ export const Config = Schema.object({
   enabled: Schema.boolean().default(DEFAULTS.enabled),
   petName: Schema.string().default(DEFAULTS.petName),
   sizePx: Schema.number().min(180).max(640).step(10).default(DEFAULTS.sizePx),
+  badgeAlign: Schema.union([...BADGE_ALIGNS]).default(DEFAULTS.badgeAlign),
   corner: Schema.union([...PET_CORNERS]).default(DEFAULTS.corner),
   marginXPx: Schema.number().min(0).max(400).step(4).default(DEFAULTS.marginXPx),
   marginYPx: Schema.number().min(0).max(400).step(4).default(DEFAULTS.marginYPx),

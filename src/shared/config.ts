@@ -10,6 +10,12 @@ export const PET_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-righ
 /** 宠物停靠角落类型。 */
 export type PetCorner = (typeof PET_CORNERS)[number];
 
+/** 工作流角标相对气泡或桌宠的水平对齐。 */
+export const BADGE_ALIGNS = ['left', 'center', 'right'] as const;
+
+/** 工作流角标水平对齐类型。 */
+export type BadgeAlign = (typeof BADGE_ALIGNS)[number];
+
 /** 桌面桌宠配置 schema（严格拒绝未知键）。 */
 export const petConfigSchema = z
   .object({
@@ -19,6 +25,8 @@ export const petConfigSchema = z
     petName: z.string().trim().min(1).max(32).default('蓝毛小助手'),
     /** 宠物显示宽度（像素），高度按 16:9 等比换算。 */
     sizePx: z.number().int().min(180).max(640).default(340),
+    /** 四类工作流角标相对气泡或桌宠的水平对齐；默认居右。 */
+    badgeAlign: z.enum(BADGE_ALIGNS).default('right'),
     /** 宠物初始停靠角落。 */
     corner: z.enum(PET_CORNERS).default('bottom-right'),
     /** 距屏幕左右边缘偏移（像素）。 */

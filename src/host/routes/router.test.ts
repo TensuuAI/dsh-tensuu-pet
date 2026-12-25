@@ -81,20 +81,32 @@ describe('createRouteHandler', () => {
     const seeded = await handle(
       `${ROUTE_PREFIX}/config`,
       'PUT',
-      JSON.stringify({ sizePx: 440, clickSoundEnabled: false, idleQuietMode: true }),
+      JSON.stringify({ sizePx: 440, clickSoundEnabled: false, idleQuietMode: true, badgeAlign: 'left' }),
     );
     assert.equal(seeded.status, 200);
     const patched = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ autoExpandCard: false }));
     assert.equal(patched.status, 200);
     const afterPatch = JSON.parse(patched.body ?? '{}') as {
       ok: boolean;
-      config: { autoExpandCard: boolean; sizePx: number; clickSoundEnabled: boolean; idleQuietMode: boolean };
+      config: {
+        autoExpandCard: boolean;
+        sizePx: number;
+        clickSoundEnabled: boolean;
+        idleQuietMode: boolean;
+        badgeAlign: string;
+      };
     };
     assert.equal(afterPatch.ok, true);
     assert.equal(afterPatch.config.autoExpandCard, false);
     assert.equal(afterPatch.config.sizePx, 440);
     assert.equal(afterPatch.config.clickSoundEnabled, false);
     assert.equal(afterPatch.config.idleQuietMode, true);
+    assert.equal(afterPatch.config.badgeAlign, 'left');
+    const liveAlign = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ badgeAlign: 'center' }));
+    assert.equal(liveAlign.status, 200);
+    assert.equal(stateHub.snapshot().sections.config.data.badgeAlign, 'center');
+    const badAlign = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ badgeAlign: 'top' }));
+    assert.equal(badAlign.status, 400);
 
     const focusRes = await handle(`${ROUTE_PREFIX}/focus-session`, 'POST', JSON.stringify({ sessionId: 'sess-42' }));
     assert.equal(focusRes.status, 200);

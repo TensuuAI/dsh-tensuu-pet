@@ -184,6 +184,7 @@ Size is persisted as `sizePx`: the default `340px` is `100%`, and the adjustable
 | -------------------------- | ------- | ---------------------------------------------------------------------------- |
 | `enabled`                  | `true`  | Whether to launch the desktop pet                                            |
 | `sizePx`                   | `340`   | Display width, from 180 to 640; the settings panel treats 100% as 340px      |
+| `badgeAlign`               | `right` | Horizontal alignment of workflow badges above the bubble or pet: `left` / `center` / `right` |
 | `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
 | `notificationsEnabled`     | `true`  | Whether to send system notifications; each session keeps only the latest one |
 | `clickSoundEnabled`        | `true`  | Whether clicking the pet plays the built-in sound                            |

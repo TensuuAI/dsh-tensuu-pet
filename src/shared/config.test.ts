@@ -19,6 +19,26 @@ describe('PetConfig', () => {
     assert.equal(defaults.idleQuietMode, false);
     assert.equal(defaults.alwaysOnTop, true);
     assert.equal(defaults.hideOnFullscreen, true);
+    assert.equal(defaults.badgeAlign, 'right');
+  });
+
+  it('defaults missing badgeAlign to right for older config files', () => {
+    const parsed = parsePetConfig({ sizePx: 340 });
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.equal(parsed.config.badgeAlign, 'right');
+  });
+
+  it('accepts left, center, and right badge alignment and rejects other values', () => {
+    for (const badgeAlign of ['left', 'center', 'right'] as const) {
+      const parsed = parsePetConfig({ badgeAlign });
+      assert.equal(parsed.ok, true);
+      if (parsed.ok) assert.equal(parsed.config.badgeAlign, badgeAlign);
+    }
+    const bad = parsePetConfig({ badgeAlign: 'top' });
+    assert.equal(bad.ok, false);
+    const patched = applyPetConfigPatch(defaultPetConfig(), { badgeAlign: 'center' });
+    assert.equal(patched.ok, true);
+    if (patched.ok) assert.equal(patched.config.badgeAlign, 'center');
   });
 
   it('keeps every non-default field when applying a single-field patch', () => {
@@ -41,6 +61,7 @@ describe('PetConfig', () => {
       alwaysOnTop: false,
       hideOnFullscreen: false,
       revealScheme: 'tensuu',
+      badgeAlign: 'left',
     });
     assert.equal(parsed.ok, true);
     if (!parsed.ok) return;
@@ -69,6 +90,7 @@ describe('PetConfig', () => {
       { alwaysOnTop: true },
       { hideOnFullscreen: true },
       { revealScheme: 'dsh' },
+      { badgeAlign: 'right' },
     ];
     for (const patch of patches) {
       const key = Object.keys(patch)[0] as keyof PetConfig;

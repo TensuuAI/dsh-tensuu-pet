@@ -58,6 +58,7 @@ interface StatePollPayload {
 interface PetPanelConfig {
   enabled: boolean;
   sizePx: number;
+  badgeAlign: 'left' | 'center' | 'right';
   autoExpandCard: boolean;
   notificationsEnabled: boolean;
   clickSoundEnabled: boolean;
@@ -103,6 +104,11 @@ const STRINGS = {
     sizeSmall: '小',
     sizeMedium: '中',
     sizeLarge: '大',
+    badgeAlign: '角标对齐',
+    badgeAlignHint: '四类计数叠在气泡或桌宠上方，可居左、居中或居右。',
+    badgeAlignLeft: '居左',
+    badgeAlignCenter: '居中',
+    badgeAlignRight: '居右',
     alwaysOnTop: '窗口置顶',
     alwaysOnTopHint: '关闭后普通窗口可以盖住桌宠。',
     hideOnFullscreen: '全屏时隐藏',
@@ -151,6 +157,11 @@ const STRINGS = {
     sizeSmall: 'Small',
     sizeMedium: 'Medium',
     sizeLarge: 'Large',
+    badgeAlign: 'Badge alignment',
+    badgeAlignHint: 'The four counters sit above the bubble or pet, aligned left, center, or right.',
+    badgeAlignLeft: 'Left',
+    badgeAlignCenter: 'Center',
+    badgeAlignRight: 'Right',
     alwaysOnTop: 'Always on top',
     alwaysOnTopHint: 'When off, ordinary windows can cover the pet.',
     hideOnFullscreen: 'Hide in fullscreen',
@@ -235,6 +246,7 @@ function asPanelConfig(raw: unknown): PetPanelConfig | null {
   return {
     enabled: value.enabled !== false,
     sizePx: Number(value.sizePx) || 340,
+    badgeAlign: value.badgeAlign === 'left' || value.badgeAlign === 'center' ? value.badgeAlign : 'right',
     autoExpandCard: value.autoExpandCard === true,
     notificationsEnabled: value.notificationsEnabled !== false,
     clickSoundEnabled: value.clickSoundEnabled !== false,
@@ -670,6 +682,59 @@ function PetSettings(React: ReactApi) {
         }),
       );
 
+    const alignSegments = (
+      value: PetPanelConfig['badgeAlign'],
+      onChange: (next: PetPanelConfig['badgeAlign']) => void,
+    ) =>
+      h(
+        'div',
+        {
+          role: 'radiogroup',
+          'aria-label': t.badgeAlign,
+          'data-pet-badge-align': value,
+          style: {
+            display: 'flex',
+            gap: '2px',
+            padding: '4px',
+            borderRadius: 'var(--dsw-radius-md, 12px)',
+            background: 'var(--dsw-alias-interactive-bg-hover)',
+          },
+        },
+        (
+          [
+            ['left', t.badgeAlignLeft],
+            ['center', t.badgeAlignCenter],
+            ['right', t.badgeAlignRight],
+          ] as const
+        ).map(([align, label]) => {
+          const selected = value === align;
+          return h(
+            'button',
+            {
+              key: align,
+              type: 'button',
+              role: 'radio',
+              'aria-checked': selected,
+              disabled: busy,
+              onClick: () => onChange(align),
+              style: {
+                height: '28px',
+                padding: '0 10px',
+                border: 0,
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                fontSize: '13px',
+                fontWeight: 500,
+                cursor: busy ? 'default' : 'pointer',
+                color: selected ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+                background: selected ? 'var(--dsw-alias-bg-layer-1)' : 'transparent',
+                boxShadow: selected ? 'var(--dsw-elevation-soft, 0 1px 2px rgb(0 0 0 / 8%))' : 'none',
+              },
+            },
+            label,
+          );
+        }),
+      );
+
     if (!config) {
       return h(
         'section',
@@ -810,6 +875,13 @@ function PetSettings(React: ReactApi) {
               }),
               h('span', { style: detailStyle }, `${config.sizePx}px`),
             ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.badgeAlign),
+              h('p', { key: 'detail', style: detailStyle }, t.badgeAlignHint),
+            ],
+            alignSegments(config.badgeAlign, (badgeAlign) => void patchConfig({ badgeAlign })),
           ),
           row(
             [

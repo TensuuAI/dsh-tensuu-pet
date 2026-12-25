@@ -32,6 +32,7 @@
       enabled: true,
       petName: '蓝毛小助手',
       sizePx: 340,
+      badgeAlign: 'right',
       autoExpandCard: false,
       notificationsEnabled: true,
       clickSoundEnabled: true,
@@ -270,6 +271,36 @@
       workflowBadgesEl.appendChild(item);
     }
     workflowBadgesEl.classList.toggle('hidden', visible === 0);
+    positionWorkflowBadges();
+  }
+
+  function badgeAlignOf() {
+    const value = state.config?.badgeAlign;
+    return value === 'left' || value === 'center' || value === 'right' ? value : 'right';
+  }
+
+  /** 把角标叠到气泡上方；气泡隐藏时改贴桌宠画面上沿，避免回到窗口顶边。 */
+  function positionWorkflowBadges() {
+    if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
+    const bubbleVisible = !bubbleWrapEl.classList.contains('hidden');
+    const anchorEl = bubbleVisible ? statusBubbleEl : petStageEl;
+    const anchor = anchorEl.getBoundingClientRect();
+    const petBox = petVideoEl.getBoundingClientRect();
+    const badges = workflowBadgesEl.getBoundingClientRect();
+    if (!(anchor.width > 0) || !(badges.width > 0)) return;
+    const align = badgeAlignOf();
+    const gap = 9;
+    let left = anchor.right - badges.width;
+    if (align === 'left') left = anchor.left;
+    else if (align === 'center') left = anchor.left + anchor.width / 2 - badges.width / 2;
+    const clearTop = Math.min(anchor.top, petBox.top);
+    let top = clearTop - gap - badges.height;
+    left = Math.max(8, Math.min(left, window.innerWidth - badges.width - 8));
+    top = Math.max(8, top);
+    workflowBadgesEl.classList.remove('align-left', 'align-center', 'align-right');
+    workflowBadgesEl.classList.add(`align-${align}`);
+    workflowBadgesEl.style.left = `${Math.round(left)}px`;
+    workflowBadgesEl.style.top = `${Math.round(top)}px`;
   }
 
   function renderBubbleAndBadges() {
@@ -323,7 +354,10 @@
       workCardEl.classList.add('hidden');
     }
     syncAnimation();
-    requestAnimationFrame(reportInteractiveRects);
+    requestAnimationFrame(() => {
+      positionWorkflowBadges();
+      reportInteractiveRects();
+    });
   }
 
   function handleIncomingSnapshot(snapshot, isInitial = false) {
@@ -566,6 +600,11 @@
       }
     }
   }
+
+  window.addEventListener('resize', () => {
+    positionWorkflowBadges();
+    reportInteractiveRects();
+  });
 
   void bootstrap();
 })();

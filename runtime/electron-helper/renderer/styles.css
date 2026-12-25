@@ -650,8 +650,8 @@ body {
 
 .workflow-badges {
   position: absolute;
-  top: 12px;
-  right: 14px;
+  top: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -659,6 +659,18 @@ body {
   pointer-events: none;
   z-index: 5;
   max-width: 168px;
+}
+
+.workflow-badges.align-left {
+  align-items: flex-start;
+}
+
+.workflow-badges.align-center {
+  align-items: center;
+}
+
+.workflow-badges.align-right {
+  align-items: flex-end;
 }
 
 .workflow-badge-row {
