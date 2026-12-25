@@ -71,6 +71,8 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 - **6-Tier Work Status Animations & 115 WebM Assets**: Maps `thinking`, `working`, `result`, `waiting`, `success`, and `error` session events to dedicated animations and concise progress bubbles. When no tool is running, the bubble shows the current session todo; while a tool is running it switches to a secret-safe tool summary, then returns to the todo. Work animations loop, and recover if playback ends unexpectedly or fails to load. Idle playback can randomly cycle all **115 transparent VP9-Alpha WebM animations**, or stay quiet and only play the idle breathing loop.
 - **Desktop Presence & Reliability**: Keeps only the latest system notification per session, clears stale non-terminal work states, and shows only one pet when multiple DSH hosts are running. After launch, the host waits for the helper handshake and a visible window; a standby helper stays alive and re-enters the handshake timer when it takes over. The context menu and tray can toggle hide-on-fullscreen, always-on-top, and quiet idle.
 - **Multi-Session Pending Queue**: Displays a numeric badge and session switcher tabs when multiple sessions simultaneously await questions or approvals.
+- **Unified Root-Session Workflow & Four Stacked Badges**: Subagent and nested-subagent events roll up to the visible root; `side` and `rewind` stay separate. If a parent turn ends while a child is still running, the root stays **Running** and does not announce completion early. After the whole tree is idle, a **4s** settle window must pass before the root becomes **Done** or **Error** and sends one notification. Opening or focusing that session, or receiving a real user message, clears unread. A subagent error only flashes **Running** briefly; it does not create an **Error** unread or a completion/error alert. Four counters stack above the bubble: `Waiting` / `Done` / `Error` / `Running` (`待处理` / `已完成` / `有异常` / `处理中`). Opening the work card hides the badges so they do not cover the close button.
+- **Badge and Status-Bubble Alignment (`badgeAlign`)**: `right` (default) keeps the current right-side placement; `center` aligns to the character animation midline; `left` mirrors the right placement across that same midline. Thinking, working, completed, error, and waiting-approval bubbles move together with the four badges.
 - **Native OS Notifications & One-Click Session Jump**: Sends native notifications on questions, approvals, completion, errors, and truncation; pairs with a tiny zero-DOM client bridge (`lib/client.js`) so clicking "Jump to session" or a notification brings DSH forward and opens the originating session.
 
 ---
@@ -119,6 +121,41 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
     <td align="center" width="50%">
       <img src="docs/images/pet-context-menu.png" width="280" alt="Context menu toggles for quiet idle, always-on-top, and hide-on-fullscreen" /><br />
       <sub>The context menu can toggle quiet idle, always-on-top, and hide-on-fullscreen</sub>
+    </td>
+  </tr>
+</table>
+
+**Root-session workflow badges & alignment**
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-parent-running.png" width="280" alt="Parent turn ended while a child is still running" /><br />
+      <sub>Parent turn ended, child still running: only Running, no early completion</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-settled.png" width="280" alt="Done badge after the 4s settle window" /><br />
+      <sub>After the whole tree is idle and the 4s settle window passes: Done</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-badges.png" width="280" alt="Four stacked workflow badges and waiting-approval bubble" /><br />
+      <sub>Four badges: Waiting / Done / Error / Running, default right alignment</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-card.png" width="280" alt="Work card grouping root sessions into the same four buckets" /><br />
+      <sub>Opening the card hides the badges and lists roots in the same four groups</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-align-center.png" width="280" alt="Badges and bubble centered on the character midline" /><br />
+      <sub><code>center</code>: badges and status bubble follow the character midline</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/pet-workflow-align-left.png" width="280" alt="Badges and bubble mirrored left across the character midline" /><br />
+      <sub><code>left</code>: mirrors the right placement across the character midline</sub>
     </td>
   </tr>
 </table>
@@ -172,7 +209,7 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 The DSH settings page section **Tensuu Pet** is grouped into cards:
 
 - **Status**: current state, plus Show pet, Reset position, Restart pet, and Toggle work card
-- **Appearance and window**: size slider, percentage input, `Small` / `Medium` / `Large` presets, always-on-top, hide-on-fullscreen, and system tray
+- **Appearance and window**: size slider, percentage input, `Small` / `Medium` / `Large` presets, badge alignment (`Left` / `Center` / `Right`), always-on-top, hide-on-fullscreen, and system tray
 - **Alerts and interaction**: auto-open cards, system notifications, click sound, and silence scheduled automation
 - **Idle animation**: random idle actions, quiet idle, and idle interval
 
@@ -184,7 +221,7 @@ Size is persisted as `sizePx`: the default `340px` is `100%`, and the adjustable
 | -------------------------- | ------- | ---------------------------------------------------------------------------- |
 | `enabled`                  | `true`  | Whether to launch the desktop pet                                            |
 | `sizePx`                   | `340`   | Display width, from 180 to 640; the settings panel treats 100% as 340px      |
-| `badgeAlign`               | `right` | Horizontal alignment of workflow badges above the bubble or pet: `left` / `center` / `right` |
+| `badgeAlign`               | `right` | Horizontal alignment of the status bubble and four badges: `right` stays put, `center` follows the character midline, `left` mirrors the right placement |
 | `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
 | `notificationsEnabled`     | `true`  | Whether to send system notifications; each session keeps only the latest one |
 | `clickSoundEnabled`        | `true`  | Whether clicking the pet plays the built-in sound                            |
