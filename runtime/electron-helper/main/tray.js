@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Menu, Tray, nativeImage } = require('electron');
 const { trayPlatform } = require('../platform/tray-platform.js');
+const { trayMenuState } = require('./tray-menu-state.js');
 
 /**
  * 创建系统托盘。
@@ -35,7 +36,7 @@ function createTray(deps) {
 
   function buildMenu() {
     const cfg = deps.getConfig() || {};
-    const sizePx = Number(cfg.sizePx) || 340;
+    const menu = trayMenuState(cfg);
     return Menu.buildFromTemplate([
       {
         label: deps.isVisible() ? '隐藏桌宠' : '显示桌宠',
@@ -59,19 +60,19 @@ function createTray(deps) {
           {
             label: '小号 (260px)',
             type: 'radio',
-            checked: sizePx <= 280,
+            checked: menu.sizeSmall,
             click: () => deps.onUpdateConfig({ sizePx: 260 }),
           },
           {
             label: '中号 (340px)',
             type: 'radio',
-            checked: sizePx > 280 && sizePx < 400,
+            checked: menu.sizeMedium,
             click: () => deps.onUpdateConfig({ sizePx: 340 }),
           },
           {
             label: '大号 (440px)',
             type: 'radio',
-            checked: sizePx >= 400,
+            checked: menu.sizeLarge,
             click: () => deps.onUpdateConfig({ sizePx: 440 }),
           },
         ],
@@ -79,49 +80,49 @@ function createTray(deps) {
       {
         label: '提问/审批时自动展开卡片',
         type: 'checkbox',
-        checked: Boolean(cfg.autoExpandCard),
+        checked: menu.autoExpandCard,
         click: (item) => deps.onUpdateConfig({ autoExpandCard: item.checked }),
       },
       {
         label: '系统通知提醒',
         type: 'checkbox',
-        checked: cfg.notificationsEnabled !== false,
+        checked: menu.notificationsEnabled,
         click: (item) => deps.onUpdateConfig({ notificationsEnabled: item.checked }),
       },
       {
         label: '点击反馈音效',
         type: 'checkbox',
-        checked: cfg.clickSoundEnabled !== false,
+        checked: menu.clickSoundEnabled,
         click: (item) => deps.onUpdateConfig({ clickSoundEnabled: item.checked }),
       },
       {
         label: '空闲随机展示动作',
         type: 'checkbox',
-        checked: cfg.idleRandomAnimations !== false,
+        checked: menu.idleRandomAnimations,
         click: (item) => deps.onUpdateConfig({ idleRandomAnimations: item.checked }),
       },
       {
         label: '安静空闲（只播待机呼吸）',
         type: 'checkbox',
-        checked: Boolean(cfg.idleQuietMode),
+        checked: menu.idleQuietMode,
         click: (item) => deps.onUpdateConfig({ idleQuietMode: item.checked }),
       },
       {
         label: '窗口置顶',
         type: 'checkbox',
-        checked: cfg.alwaysOnTop !== false,
+        checked: menu.alwaysOnTop,
         click: (item) => deps.onUpdateConfig({ alwaysOnTop: item.checked }),
       },
       {
         label: '全屏时隐藏桌宠',
         type: 'checkbox',
-        checked: cfg.hideOnFullscreen !== false,
+        checked: menu.hideOnFullscreen,
         click: (item) => deps.onUpdateConfig({ hideOnFullscreen: item.checked }),
       },
       {
         label: '静默定时自动化回合',
         type: 'checkbox',
-        checked: Boolean(cfg.automationSilent),
+        checked: menu.automationSilent,
         click: (item) => deps.onUpdateConfig({ automationSilent: item.checked }),
       },
     ]);

@@ -1,9 +1,8 @@
 /**
- * DSH 前端无头跳转桥：不渲染任何界面元素（桌宠只运行在系统桌面）。
+ * DSH 前端客户端：会话跳转桥，以及设置页里的桌宠配置面板。
  *
- * 仅承担两项轻量工作：
- * 1. 长轮询 `/dsh-tensuu-pet/state`，收到 `focusSession` 信号时调用 `uiWorkspace.openSession` 一键切回原会话；
- * 2. 将当前会话列表的标题定期同步回宿主，使桌面卡片与通知能显示可读会话名称。
+ * 1. 长轮询 `/dsh-tensuu-pet/state`，收到 `focusSession` 时切回原会话，并同步会话标题；
+ * 2. 在 `settings.section` 渲染桌宠开关、即时动作与实际生效的配置项。
  * @module @tensuuai/dsh-tensuu-pet/client
  */
 import { PACKAGE_ID, ROUTE_PREFIX } from '../shared/constants.ts';
@@ -16,8 +15,9 @@ interface ClientSessionRecord {
 
 interface ReactApi {
   createElement(name: string, props: object | null, ...children: unknown[]): unknown;
-  useState<T>(value: T): [T, (value: T) => void];
+  useState<T>(value: T): [T, (value: T | ((current: T) => T)) => void];
   useEffect(effect: () => () => void, deps: unknown[]): void;
+  useRef<T>(value: T): { current: T };
 }
 
 interface ClientContext {
@@ -41,6 +41,21 @@ interface StatePollPayload {
   };
 }
 
+interface PetPanelConfig {
+  enabled: boolean;
+  sizePx: number;
+  autoExpandCard: boolean;
+  notificationsEnabled: boolean;
+  clickSoundEnabled: boolean;
+  automationSilent: boolean;
+  trayEnabled: boolean;
+  idleRandomAnimations: boolean;
+  idleAnimationIntervalSec: number;
+  idleQuietMode: boolean;
+  alwaysOnTop: boolean;
+  hideOnFullscreen: boolean;
+}
+
 declare global {
   interface Window {
     __ModuleLoader__?: {
@@ -50,6 +65,177 @@ declare global {
       }): void;
     };
   }
+}
+
+const STRINGS = {
+  zh: {
+    title: '天枢桌宠',
+    lead: '这些选项会立刻写回桌宠。右键菜单或托盘里的改动也会同步到这里。',
+    loading: '正在读取配置',
+    loadFailed: '暂时读不到配置',
+    status: '运行状态',
+    enabled: '启用桌宠',
+    enabledHint: '关闭后桌宠窗口会退出，设置仍会保留。',
+    actions: '快捷操作',
+    show: '显示桌宠',
+    reset: '重置位置',
+    restart: '重启桌宠',
+    retry: '重试启动',
+    card: '切换交互卡片',
+    appearance: '外观与窗口',
+    size: '桌宠尺寸',
+    sizeHint: '小 260、中 340、大 440。',
+    sizeSmall: '小',
+    sizeMedium: '中',
+    sizeLarge: '大',
+    alwaysOnTop: '窗口置顶',
+    alwaysOnTopHint: '关闭后普通窗口可以盖住桌宠。',
+    hideOnFullscreen: '全屏时隐藏',
+    hideOnFullscreenHint: '前台窗口全屏时自动隐藏桌宠。',
+    trayEnabled: '系统托盘',
+    trayEnabledHint: '在系统托盘保留快捷菜单。',
+    interaction: '提醒与互动',
+    autoExpandCard: '提问/审批自动弹卡',
+    autoExpandCardHint: '关闭后只亮提醒，点击气泡或桌宠再展开。',
+    notificationsEnabled: '系统通知提醒',
+    notificationsEnabledHint: '同一会话只保留最新一条通知。',
+    clickSoundEnabled: '点击反馈音效',
+    clickSoundEnabledHint: '点击桌宠时播放内置音效。',
+    automationSilent: '静默定时自动化回合',
+    automationSilentHint: '定时任务触发的会话不弹出打扰。',
+    idle: '空闲动画',
+    idleRandomAnimations: '空闲随机动作',
+    idleRandomAnimationsHint: '空闲时从素材库轮播轻松小动作。',
+    idleQuietMode: '安静空闲',
+    idleQuietModeHint: '只播待机呼吸，不随机插播。',
+    idleInterval: '空闲动作间隔',
+    idleIntervalHint: '单位秒，范围 8 到 300。',
+    saved: '已保存',
+    saveFailed: '没有保存',
+    connecting: '正在连接',
+    connectFailed: '连接失败',
+  },
+  en: {
+    title: 'Tensuu Pet',
+    lead: 'Changes write back to the pet immediately. Edits from the context menu or tray also refresh here.',
+    loading: 'Loading settings',
+    loadFailed: 'Could not load settings',
+    status: 'Status',
+    enabled: 'Enable pet',
+    enabledHint: 'Turning this off closes the pet window and keeps your settings.',
+    actions: 'Quick actions',
+    show: 'Show pet',
+    reset: 'Reset position',
+    restart: 'Restart pet',
+    retry: 'Retry launch',
+    card: 'Toggle work card',
+    appearance: 'Appearance and window',
+    size: 'Pet size',
+    sizeHint: 'Small 260, medium 340, large 440.',
+    sizeSmall: 'Small',
+    sizeMedium: 'Medium',
+    sizeLarge: 'Large',
+    alwaysOnTop: 'Always on top',
+    alwaysOnTopHint: 'When off, ordinary windows can cover the pet.',
+    hideOnFullscreen: 'Hide in fullscreen',
+    hideOnFullscreenHint: 'Hide the pet while the foreground window is fullscreen.',
+    trayEnabled: 'System tray',
+    trayEnabledHint: 'Keep a shortcut menu in the system tray.',
+    interaction: 'Alerts and interaction',
+    autoExpandCard: 'Auto-open question cards',
+    autoExpandCardHint: 'When off, the pet only shows a badge until you click it.',
+    notificationsEnabled: 'System notifications',
+    notificationsEnabledHint: 'Each session keeps only the latest notification.',
+    clickSoundEnabled: 'Click sound',
+    clickSoundEnabledHint: 'Play the built-in sound when the pet is clicked.',
+    automationSilent: 'Silence scheduled automation',
+    automationSilentHint: 'Scheduled automation turns stay quiet.',
+    idle: 'Idle animation',
+    idleRandomAnimations: 'Random idle actions',
+    idleRandomAnimationsHint: 'Play light idle animations while nothing is running.',
+    idleQuietMode: 'Quiet idle',
+    idleQuietModeHint: 'Only play the breathing loop.',
+    idleInterval: 'Idle action interval',
+    idleIntervalHint: 'Seconds, from 8 to 300.',
+    saved: 'Saved',
+    saveFailed: 'Not saved',
+    connecting: 'Connecting',
+    connectFailed: 'Connection failed',
+  },
+} as const;
+
+type Copy = { [K in keyof (typeof STRINGS)['zh']]: string };
+
+const pageStyle = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: '28px',
+  width: '100%',
+  maxWidth: '880px',
+  minWidth: 0,
+  boxSizing: 'border-box',
+  color: 'var(--dsw-alias-label-primary)',
+  fontFamily: 'inherit',
+};
+const stackStyle = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', width: '100%', minWidth: 0 };
+const cardStyle = {
+  border: '0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4))',
+  background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2))',
+  borderRadius: 'var(--dsw-radius-xl, 20px)',
+  padding: '4px 16px',
+  width: '100%',
+  minWidth: 0,
+  boxSizing: 'border-box',
+};
+const titleStyle = { margin: 0, fontSize: '14px', lineHeight: '22px', fontWeight: 500 };
+const detailStyle = {
+  margin: '2px 0 0',
+  color: 'var(--dsw-alias-label-tertiary)',
+  fontSize: '12px',
+  lineHeight: '18px',
+};
+const hintStyle = { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '13px', lineHeight: '20px' };
+const groupTitleStyle = { margin: 0, fontSize: '13px', lineHeight: '22px', fontWeight: 500 };
+const fieldStyle = {
+  height: '32px',
+  maxWidth: '120px',
+  padding: '0 10px',
+  border: '0.5px solid var(--dsw-alias-border-l3)',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  background: 'var(--dsw-alias-bg-layer-1)',
+  color: 'var(--dsw-alias-label-primary)',
+  fontSize: '13px',
+  boxSizing: 'border-box',
+};
+
+function detectLang(): 'zh' | 'en' {
+  const raw = `${document.documentElement.lang || ''} ${navigator.language || ''}`.toLowerCase();
+  return raw.includes('zh') ? 'zh' : 'en';
+}
+
+function asPanelConfig(raw: unknown): PetPanelConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  return {
+    enabled: value.enabled !== false,
+    sizePx: Number(value.sizePx) || 340,
+    autoExpandCard: value.autoExpandCard === true,
+    notificationsEnabled: value.notificationsEnabled !== false,
+    clickSoundEnabled: value.clickSoundEnabled !== false,
+    automationSilent: value.automationSilent === true,
+    trayEnabled: value.trayEnabled !== false,
+    idleRandomAnimations: value.idleRandomAnimations !== false,
+    idleAnimationIntervalSec: Number(value.idleAnimationIntervalSec) || 18,
+    idleQuietMode: value.idleQuietMode === true,
+    alwaysOnTop: value.alwaysOnTop !== false,
+    hideOnFullscreen: value.hideOnFullscreen !== false,
+  };
+}
+
+function sizeBucket(sizePx: number): 260 | 340 | 440 {
+  if (sizePx <= 280) return 260;
+  if (sizePx >= 400) return 440;
+  return 340;
 }
 
 /** 从客户端 sessions 服务提取 `{ sessionId: title }` 映射。 */
@@ -134,6 +320,483 @@ function applyClient(ctx: ClientContext): void {
   }, 'tensuu-pet: headless client jump bridge');
 }
 
+function PetSettings(React: ReactApi) {
+  const h = React.createElement;
+  return function TensuuPetSettings() {
+    const t: Copy = STRINGS[detectLang()];
+    const [status, setStatus] = React.useState<string>(t.connecting);
+    const [config, setConfig] = React.useState<PetPanelConfig | null>(null);
+    const [busy, setBusy] = React.useState(false);
+    const [saveState, setSaveState] = React.useState<'idle' | 'saved' | 'failed'>('idle');
+    const [intervalDraft, setIntervalDraft] = React.useState('18');
+    const editingInterval = React.useRef(false);
+    const busyRef = React.useRef(false);
+
+    async function refreshStatus(): Promise<void> {
+      try {
+        const response = await fetch(`${ROUTE_PREFIX}/desktop`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        setStatus(String((await response.json()).status ?? t.connectFailed));
+      } catch (error) {
+        setStatus(`${t.connectFailed}：${String(error)}`);
+      }
+    }
+
+    async function refreshConfig(): Promise<void> {
+      if (busyRef.current) return;
+      try {
+        const response = await fetch(`${ROUTE_PREFIX}/config`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const next = asPanelConfig(await response.json());
+        if (!next) throw new Error('invalid config');
+        setConfig(next);
+        if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
+      } catch {
+        setConfig((current: PetPanelConfig | null) => {
+          if (!current) setSaveState('failed');
+          return current;
+        });
+      }
+    }
+
+    async function patchConfig(patch: Partial<PetPanelConfig>): Promise<void> {
+      busyRef.current = true;
+      setBusy(true);
+      setSaveState('idle');
+      try {
+        const response = await fetch(`${ROUTE_PREFIX}/config`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const payload = (await response.json()) as { ok?: boolean; config?: unknown };
+        if (!response.ok || payload.ok === false) throw new Error(`HTTP ${response.status}`);
+        const next = asPanelConfig(payload.config ?? payload);
+        if (next) {
+          setConfig(next);
+          if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
+        }
+        setSaveState('saved');
+        void refreshStatus();
+      } catch {
+        setSaveState('failed');
+        void refreshConfig();
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+
+    async function runAction(action: string): Promise<void> {
+      setBusy(true);
+      try {
+        const response = await fetch(`${ROUTE_PREFIX}/desktop`, {
+          method: 'POST',
+          headers: { 'x-pet-control': '1' },
+          body: action,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        setStatus(String((await response.json()).status ?? t.connectFailed));
+      } catch (error) {
+        setStatus(`${t.connectFailed}：${String(error)}`);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    React.useEffect(() => {
+      void refreshStatus();
+      void refreshConfig();
+      const timer = setInterval(() => {
+        void refreshStatus();
+        void refreshConfig();
+      }, 3000);
+      const onFocus = () => {
+        void refreshStatus();
+        void refreshConfig();
+      };
+      window.addEventListener('focus', onFocus);
+      return () => {
+        clearInterval(timer);
+        window.removeEventListener('focus', onFocus);
+      };
+    }, []);
+
+    const toggle = (name: string, label: string, checked: boolean, onChange: (value: boolean) => void) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': checked,
+          'aria-label': label,
+          'data-pet-switch': name,
+          disabled: busy,
+          onClick: () => onChange(!checked),
+          style: {
+            width: '36px',
+            height: '20px',
+            border: 0,
+            borderRadius: '999px',
+            padding: '2px',
+            background: checked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l3)',
+            cursor: busy ? 'default' : 'pointer',
+            opacity: busy ? 0.5 : 1,
+            flex: '0 0 auto',
+          },
+        },
+        h('span', {
+          style: {
+            display: 'block',
+            width: '16px',
+            height: '16px',
+            borderRadius: '999px',
+            background: checked
+              ? 'var(--dsw-alias-label-primary-foreground)'
+              : 'var(--dsw-alias-switch-thumb, var(--dsw-alias-label-primary-foreground))',
+            transform: checked ? 'translateX(16px)' : 'translateX(0)',
+            transition: 'transform 120ms ease',
+          },
+        }),
+      );
+
+    const row = (body: unknown[], control: unknown, first = false) =>
+      h(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '16px',
+            padding: '12px 0',
+            borderTop: first ? 0 : '0.5px solid var(--dsw-alias-border-l3)',
+          },
+        },
+        h('div', { style: { flex: '1 1 0%', minWidth: 0 } }, ...body),
+        control,
+      );
+
+    const actionButton = (label: string, action: string, primary = false) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          disabled: busy || (action !== 'restart' && status === '已停用'),
+          onClick: () => void runAction(action),
+          style: {
+            height: '32px',
+            padding: '0 12px',
+            border: 0,
+            borderRadius: 'var(--dsw-radius-md, 12px)',
+            fontSize: '13px',
+            fontWeight: 500,
+            cursor: busy ? 'default' : 'pointer',
+            opacity: busy ? 0.45 : 1,
+            color: primary ? 'var(--dsw-alias-label-primary-foreground)' : 'var(--dsw-alias-label-primary)',
+            background: primary ? 'var(--dsw-alias-button-primary-fill)' : 'transparent',
+            boxShadow: primary ? 'none' : 'inset 0 0 0 0.5px var(--dsw-alias-border-l3)',
+          },
+        },
+        label,
+      );
+
+    const segments = (value: number, onChange: (next: number) => void) =>
+      h(
+        'div',
+        {
+          role: 'radiogroup',
+          'aria-label': t.size,
+          style: {
+            display: 'flex',
+            gap: '2px',
+            padding: '4px',
+            borderRadius: 'var(--dsw-radius-md, 12px)',
+            background: 'var(--dsw-alias-interactive-bg-hover)',
+          },
+        },
+        (
+          [
+            [260, t.sizeSmall],
+            [340, t.sizeMedium],
+            [440, t.sizeLarge],
+          ] as const
+        ).map(([size, label]) => {
+          const selected = sizeBucket(value) === size;
+          return h(
+            'button',
+            {
+              key: String(size),
+              type: 'button',
+              role: 'radio',
+              'aria-checked': selected,
+              disabled: busy,
+              onClick: () => onChange(size),
+              style: {
+                height: '28px',
+                padding: '0 10px',
+                border: 0,
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                fontSize: '13px',
+                fontWeight: 500,
+                cursor: busy ? 'default' : 'pointer',
+                color: selected ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+                background: selected ? 'var(--dsw-alias-bg-layer-1)' : 'transparent',
+                boxShadow: selected ? 'var(--dsw-elevation-soft, 0 1px 2px rgb(0 0 0 / 8%))' : 'none',
+              },
+            },
+            label,
+          );
+        }),
+      );
+
+    if (!config) {
+      return h(
+        'section',
+        { 'data-pet-settings': 'loading', style: pageStyle },
+        h('h2', { style: { margin: 0, fontSize: '18px', lineHeight: '28px' } }, t.title),
+        h('p', { style: hintStyle }, saveState === 'failed' ? t.loadFailed : t.loading),
+      );
+    }
+
+    const failed = /失败|退出|failed|exit/i.test(status);
+    return h(
+      'section',
+      { 'data-pet-settings': 'yes', 'data-pet-save-state': saveState, style: pageStyle },
+      h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' } },
+        h('h2', { style: { margin: 0, fontSize: '18px', lineHeight: '28px' } }, t.title),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h('span', { style: hintStyle }, t.enabled),
+          toggle('enabled', t.enabled, config.enabled, (value) => void patchConfig({ enabled: value })),
+        ),
+      ),
+      h('p', { style: hintStyle }, t.lead),
+      h(
+        'div',
+        { style: stackStyle },
+        h('h3', { style: groupTitleStyle }, t.status),
+        h(
+          'div',
+          { style: cardStyle },
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.status),
+              h('p', { key: 'detail', style: detailStyle, role: 'status' }, status),
+            ],
+            null,
+            true,
+          ),
+          h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '0 0 12px' } },
+            actionButton(t.show, 'show', true),
+            actionButton(t.reset, 'reset'),
+            actionButton(failed ? t.retry : t.restart, 'restart'),
+            actionButton(t.card, 'card'),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { style: stackStyle },
+        h('h3', { style: groupTitleStyle }, t.appearance),
+        h(
+          'div',
+          { style: cardStyle },
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.size),
+              h('p', { key: 'detail', style: detailStyle }, t.sizeHint),
+            ],
+            segments(config.sizePx, (sizePx) => void patchConfig({ sizePx })),
+            true,
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.alwaysOnTop),
+              h('p', { key: 'detail', style: detailStyle }, t.alwaysOnTopHint),
+            ],
+            toggle(
+              'alwaysOnTop',
+              t.alwaysOnTop,
+              config.alwaysOnTop,
+              (value) => void patchConfig({ alwaysOnTop: value }),
+            ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.hideOnFullscreen),
+              h('p', { key: 'detail', style: detailStyle }, t.hideOnFullscreenHint),
+            ],
+            toggle(
+              'hideOnFullscreen',
+              t.hideOnFullscreen,
+              config.hideOnFullscreen,
+              (value) => void patchConfig({ hideOnFullscreen: value }),
+            ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.trayEnabled),
+              h('p', { key: 'detail', style: detailStyle }, t.trayEnabledHint),
+            ],
+            toggle(
+              'trayEnabled',
+              t.trayEnabled,
+              config.trayEnabled,
+              (value) => void patchConfig({ trayEnabled: value }),
+            ),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { style: stackStyle },
+        h('h3', { style: groupTitleStyle }, t.interaction),
+        h(
+          'div',
+          { style: cardStyle },
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.autoExpandCard),
+              h('p', { key: 'detail', style: detailStyle }, t.autoExpandCardHint),
+            ],
+            toggle(
+              'autoExpandCard',
+              t.autoExpandCard,
+              config.autoExpandCard,
+              (value) => void patchConfig({ autoExpandCard: value }),
+            ),
+            true,
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.notificationsEnabled),
+              h('p', { key: 'detail', style: detailStyle }, t.notificationsEnabledHint),
+            ],
+            toggle(
+              'notificationsEnabled',
+              t.notificationsEnabled,
+              config.notificationsEnabled,
+              (value) => void patchConfig({ notificationsEnabled: value }),
+            ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.clickSoundEnabled),
+              h('p', { key: 'detail', style: detailStyle }, t.clickSoundEnabledHint),
+            ],
+            toggle(
+              'clickSoundEnabled',
+              t.clickSoundEnabled,
+              config.clickSoundEnabled,
+              (value) => void patchConfig({ clickSoundEnabled: value }),
+            ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.automationSilent),
+              h('p', { key: 'detail', style: detailStyle }, t.automationSilentHint),
+            ],
+            toggle(
+              'automationSilent',
+              t.automationSilent,
+              config.automationSilent,
+              (value) => void patchConfig({ automationSilent: value }),
+            ),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { style: stackStyle },
+        h('h3', { style: groupTitleStyle }, t.idle),
+        h(
+          'div',
+          { style: cardStyle },
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.idleRandomAnimations),
+              h('p', { key: 'detail', style: detailStyle }, t.idleRandomAnimationsHint),
+            ],
+            toggle(
+              'idleRandomAnimations',
+              t.idleRandomAnimations,
+              config.idleRandomAnimations,
+              (value) => void patchConfig({ idleRandomAnimations: value }),
+            ),
+            true,
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.idleQuietMode),
+              h('p', { key: 'detail', style: detailStyle }, t.idleQuietModeHint),
+            ],
+            toggle(
+              'idleQuietMode',
+              t.idleQuietMode,
+              config.idleQuietMode,
+              (value) => void patchConfig({ idleQuietMode: value }),
+            ),
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.idleInterval),
+              h('p', { key: 'detail', style: detailStyle }, t.idleIntervalHint),
+            ],
+            h('input', {
+              type: 'number',
+              min: 8,
+              max: 300,
+              step: 1,
+              value: intervalDraft,
+              disabled: busy,
+              'aria-label': t.idleInterval,
+              'aria-invalid':
+                !Number.isInteger(Number(intervalDraft)) || Number(intervalDraft) < 8 || Number(intervalDraft) > 300,
+              onFocus: () => {
+                editingInterval.current = true;
+              },
+              onChange: (event: { target: { value: string } }) => setIntervalDraft(event.target.value),
+              onBlur: () => {
+                editingInterval.current = false;
+                const next = Number(intervalDraft);
+                if (!Number.isInteger(next) || next < 8 || next > 300) {
+                  setIntervalDraft(String(config.idleAnimationIntervalSec));
+                  setSaveState('failed');
+                  return;
+                }
+                if (next !== config.idleAnimationIntervalSec) void patchConfig({ idleAnimationIntervalSec: next });
+              },
+              style: fieldStyle,
+            }),
+          ),
+        ),
+      ),
+      saveState === 'idle'
+        ? null
+        : h(
+            'p',
+            {
+              style: {
+                margin: 0,
+                fontSize: '13px',
+                lineHeight: '20px',
+                color:
+                  saveState === 'saved'
+                    ? 'var(--dsw-alias-state-success-primary)'
+                    : 'var(--dsw-alias-state-error-primary)',
+              },
+            },
+            saveState === 'saved' ? t.saved : t.saveFailed,
+          ),
+    );
+  };
+}
+
 window.__ModuleLoader__?.load({
   id: PACKAGE_ID,
   factory: (require) => ({
@@ -141,67 +804,16 @@ window.__ModuleLoader__?.load({
     apply(ctx) {
       applyClient(ctx);
       const React = require('react');
-      const h = React.createElement;
       ctx.effect(() =>
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register(
             {
               name: 'settings.section',
               id: 'dsh-tensuu-pet',
-              label: () => '天枢桌宠',
+              label: () => STRINGS[detectLang()].title,
               order: 81,
             },
-            function PetSettings() {
-              const [status, setStatus] = React.useState('正在连接');
-              const [busy, setBusy] = React.useState(false);
-              async function update(action?: string) {
-                if (action) setBusy(true);
-                try {
-                  const response = await fetch(
-                    `${ROUTE_PREFIX}/desktop`,
-                    action
-                      ? {
-                          method: 'POST',
-                          headers: { 'x-pet-control': '1' },
-                          body: action,
-                        }
-                      : { cache: 'no-store' },
-                  );
-                  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                  setStatus((await response.json()).status);
-                } catch (error) {
-                  setStatus(`连接失败：${String(error)}`);
-                } finally {
-                  if (action) setBusy(false);
-                }
-              }
-              React.useEffect(() => {
-                void update();
-                const timer = setInterval(() => void update(), 3000);
-                return () => clearInterval(timer);
-              }, []);
-              const button = (label: string, action: string) =>
-                h(
-                  'button',
-                  {
-                    disabled: busy || status === '已停用',
-                    onClick: () => void update(action),
-                  },
-                  label,
-                );
-              return h(
-                'section',
-                null,
-                h('p', { role: 'status' }, `运行状态：${status}`),
-                h(
-                  'div',
-                  { style: { display: 'flex', gap: 12 } },
-                  button('显示桌宠', 'show'),
-                  button('重置位置', 'reset'),
-                  button(/失败|退出/.test(status) ? '重试启动' : '重启桌宠', 'restart'),
-                ),
-              );
-            },
+            PetSettings(React),
           ),
         ),
       );

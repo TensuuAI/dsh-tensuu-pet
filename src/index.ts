@@ -249,7 +249,11 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
               method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readRequestBody(req) : undefined;
             if (req.url === `${ROUTE_PREFIX}/desktop` && launcher && (method === 'GET' || method === 'POST')) {
               if (method === 'POST') {
-                if (req.headers['x-pet-control'] !== '1' || !body || !['show', 'reset', 'restart'].includes(body)) {
+                if (
+                  req.headers['x-pet-control'] !== '1' ||
+                  !body ||
+                  !['show', 'reset', 'restart', 'card'].includes(body)
+                ) {
                   res.writeHead(400);
                   res.end();
                   return;

@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld('tensuuPet', {
     });
   },
 
+  /** 把宿主最新配置同步给主进程，供托盘勾选状态刷新。 */
+  syncHostConfig(config) {
+    ipcRenderer.send('pet:host-config', config && typeof config === 'object' ? config : {});
+  },
+
   /** 当用户点击卡片里的输入框时请求键盘焦点，使文本输入在各平台可靠生效。 */
   requestKeyboardFocus() {
     ipcRenderer.send('pet:request-focus');

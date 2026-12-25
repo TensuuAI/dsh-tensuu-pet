@@ -270,6 +270,7 @@
       pendingQueue: nextItems,
     };
     bridge.applyWindowConfig?.(nextConfig);
+    bridge.syncHostConfig?.(nextConfig);
     if (prevInterval !== nextConfig?.idleAnimationIntervalSec) scheduleIdleRandom();
 
     if (hasNewInteraction && state.config?.autoExpandCard) {
@@ -455,6 +456,10 @@
   bridge.onTrayAction((payload) => {
     if (payload?.action === 'open-card') {
       cardOpen = true;
+      renderAll();
+    }
+    if (payload?.action === 'toggle-card') {
+      cardOpen = !cardOpen;
       renderAll();
     }
   });

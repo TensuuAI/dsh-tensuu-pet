@@ -78,6 +78,24 @@ describe('createRouteHandler', () => {
     assert.ok(nextState.counter > initial.counter);
     assert.equal(nextState.sections.config.data.autoExpandCard, true);
 
+    const seeded = await handle(
+      `${ROUTE_PREFIX}/config`,
+      'PUT',
+      JSON.stringify({ sizePx: 440, clickSoundEnabled: false, idleQuietMode: true }),
+    );
+    assert.equal(seeded.status, 200);
+    const patched = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ autoExpandCard: false }));
+    assert.equal(patched.status, 200);
+    const afterPatch = JSON.parse(patched.body ?? '{}') as {
+      ok: boolean;
+      config: { autoExpandCard: boolean; sizePx: number; clickSoundEnabled: boolean; idleQuietMode: boolean };
+    };
+    assert.equal(afterPatch.ok, true);
+    assert.equal(afterPatch.config.autoExpandCard, false);
+    assert.equal(afterPatch.config.sizePx, 440);
+    assert.equal(afterPatch.config.clickSoundEnabled, false);
+    assert.equal(afterPatch.config.idleQuietMode, true);
+
     const focusRes = await handle(`${ROUTE_PREFIX}/focus-session`, 'POST', JSON.stringify({ sessionId: 'sess-42' }));
     assert.equal(focusRes.status, 200);
     assert.equal(getRevealCount(), 1);

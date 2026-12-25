@@ -147,23 +147,23 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 
 - **Operating Systems**: Windows, Linux, and macOS. Automatically discovers or downloads Electron for the transparent desktop window on first run.
 - **Headless Environments**: Automatically detects Linux headless sessions (missing `DISPLAY` / `WAYLAND_DISPLAY`) and skips launching the desktop window without affecting the DSH host.
-- **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. Right-click the pet or tray icon to adjust size (small/medium/large), auto-expand card behavior, notifications, click sound, idle animations, quiet idle, always-on-top, and hide-on-fullscreen.
+- **Multi-Monitor & DPI**: Respects multi-monitor work areas and mixed DPI scaling. The DSH settings page, pet context menu, and system tray can all change the live options, and the three surfaces stay in sync.
 
 ### Configuration
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `enabled` | `true` | Whether to launch the desktop pet |
-| `sizePx` | `340` | Display width, from 180 to 640 |
-| `autoExpandCard` | `false` | Whether a new question or approval opens the card automatically |
-| `notificationsEnabled` | `true` | Whether to send system notifications; each session keeps only the latest one |
-| `idleRandomAnimations` | `true` | Whether idle time randomly plays animations |
-| `idleAnimationIntervalSec` | `18` | Idle animation interval in seconds, from 8 to 300 |
-| `idleQuietMode` | `false` | When enabled, idle playback only uses the breathing loop |
-| `alwaysOnTop` | `true` | Whether the pet stays above other windows |
-| `hideOnFullscreen` | `true` | Whether to hide the pet while the foreground window is fullscreen |
-| `trayEnabled` | `true` | Whether to show the system tray icon |
-| `automationSilent` | `false` | Whether scheduled automation turns stay silent |
+| Field                      | Default | Meaning                                                                      |
+| -------------------------- | ------- | ---------------------------------------------------------------------------- |
+| `enabled`                  | `true`  | Whether to launch the desktop pet                                            |
+| `sizePx`                   | `340`   | Display width, from 180 to 640                                               |
+| `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
+| `notificationsEnabled`     | `true`  | Whether to send system notifications; each session keeps only the latest one |
+| `idleRandomAnimations`     | `true`  | Whether idle time randomly plays animations                                  |
+| `idleAnimationIntervalSec` | `18`    | Idle animation interval in seconds, from 8 to 300                            |
+| `idleQuietMode`            | `false` | When enabled, idle playback only uses the breathing loop                     |
+| `alwaysOnTop`              | `true`  | Whether the pet stays above other windows                                    |
+| `hideOnFullscreen`         | `true`  | Whether to hide the pet while the foreground window is fullscreen            |
+| `trayEnabled`              | `true`  | Whether to show the system tray icon                                         |
+| `automationSilent`         | `false` | Whether scheduled automation turns stay silent                               |
 
 Fullscreen detection limits: Windows reads the foreground window rectangle. Linux needs `xdotool` and a window manager that exposes the active window; if detection fails, the pet stays visible. macOS does not currently detect foreground fullscreen, so the pet stays visible.
 
@@ -174,7 +174,7 @@ Fullscreen detection limits: Windows reads the foreground window rectangle. Linu
 ```text
 ├── src/
 │   ├── index.ts                 # Functional Cordis plugin entry (Config / apply / inject / name)
-│   ├── client/index.ts          # Zero-DOM headless client bridge (session jump & title sync)
+│   ├── client/index.ts          # Headless client bridge and the pet settings panel
 │   ├── host/                    # Question/approval bridges, session watcher, router, Electron launcher
 │   └── shared/                  # Shared constants, Zod config schema, interaction & notify types
 ├── runtime/electron-helper/     # Transparent always-on-top Electron window, dsh-pet:// Range server, tray & card UI

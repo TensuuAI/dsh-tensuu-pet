@@ -49,7 +49,7 @@ export class HelperChild {
   private visible = false;
   loaded = false;
 
-  show(action: 'show' | 'reset'): void {
+  show(action: 'show' | 'reset' | 'card'): void {
     this.child.stdin?.write(action + '\n');
   }
   private deadline: NodeJS.Timeout | undefined;

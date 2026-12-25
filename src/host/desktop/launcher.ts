@@ -45,7 +45,7 @@ export class DesktopPetLauncher {
 
   async control(action: string): Promise<void> {
     if (!this.enabled) return;
-    if (action === 'show' || action === 'reset') this.child?.show(action);
+    if (action === 'show' || action === 'reset' || action === 'card') this.child?.show(action);
     if (action !== 'restart') return;
     const stopped = this.stop();
     const generation = this.generation;

@@ -147,23 +147,23 @@ dsh plugin --profile desktop add @tensuuai/dsh-tensuu-pet
 
 - **跨平台桌面支持**：支持 Windows / Linux / macOS；桌面悬浮窗依赖 Electron 运行时，首次启动时会自动探测本地或按需拉取 Electron。
 - **无头环境自动降级**：在 Linux Headless（无 `DISPLAY` / `WAYLAND_DISPLAY`）等无图形环境下会自动跳过桌面窗口启动，不影响 DSH 主进程运行。
-- **多显示器与缩放**：支持多屏工作区边界与高 DPI 缩放，右键桌宠或系统托盘可切换尺寸（小/中/大）、是否自动弹卡、系统通知、点击音效、空闲随机动画、安静空闲、窗口置顶，以及全屏时自动隐藏。
+- **多显示器与缩放**：支持多屏工作区边界与高 DPI 缩放。DSH 设置页的「天枢桌宠」面板、右键菜单和系统托盘都可以改这些实际生效的选项，三端会互相同步。
 
 ### 配置项
 
-| 字段 | 默认值 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 是否启动桌面宠物 |
-| `sizePx` | `340` | 显示宽度，范围 180–640 |
-| `autoExpandCard` | `false` | 新提问或审批到达时是否自动展开卡片 |
-| `notificationsEnabled` | `true` | 是否发送系统通知；同一会话只保留最新一条 |
-| `idleRandomAnimations` | `true` | 空闲时是否随机轮播动作 |
-| `idleAnimationIntervalSec` | `18` | 空闲随机动作间隔秒数，范围 8–300 |
-| `idleQuietMode` | `false` | 开启后只播待机呼吸，不随机插播 |
-| `alwaysOnTop` | `true` | 是否始终置顶；关闭后普通窗口可以盖住桌宠 |
-| `hideOnFullscreen` | `true` | 前台窗口全屏时是否自动隐藏桌宠 |
-| `trayEnabled` | `true` | 是否显示系统托盘 |
-| `automationSilent` | `false` | 是否静默定时自动化回合 |
+| 字段                       | 默认值  | 说明                                     |
+| -------------------------- | ------- | ---------------------------------------- |
+| `enabled`                  | `true`  | 是否启动桌面宠物                         |
+| `sizePx`                   | `340`   | 显示宽度，范围 180–640                   |
+| `autoExpandCard`           | `false` | 新提问或审批到达时是否自动展开卡片       |
+| `notificationsEnabled`     | `true`  | 是否发送系统通知；同一会话只保留最新一条 |
+| `idleRandomAnimations`     | `true`  | 空闲时是否随机轮播动作                   |
+| `idleAnimationIntervalSec` | `18`    | 空闲随机动作间隔秒数，范围 8–300         |
+| `idleQuietMode`            | `false` | 开启后只播待机呼吸，不随机插播           |
+| `alwaysOnTop`              | `true`  | 是否始终置顶；关闭后普通窗口可以盖住桌宠 |
+| `hideOnFullscreen`         | `true`  | 前台窗口全屏时是否自动隐藏桌宠           |
+| `trayEnabled`              | `true`  | 是否显示系统托盘                         |
+| `automationSilent`         | `false` | 是否静默定时自动化回合                   |
 
 全屏检测的平台边界：Windows 读取前台窗口矩形；Linux 依赖 `xdotool`，并且需要窗口管理器提供当前活动窗口。探测失败时保持显示。macOS 目前不做前台全屏检测，桌宠会保持显示。
 
@@ -174,7 +174,7 @@ dsh plugin --profile desktop add @tensuuai/dsh-tensuu-pet
 ```text
 ├── src/
 │   ├── index.ts                 # Cordis 函数式插件入口（Config / apply / inject / name）
-│   ├── client/index.ts          # 零 DOM 无头客户端跳转桥（会话跳转与标题同步）
+│   ├── client/index.ts          # 无头客户端跳转桥，以及设置页里的桌宠配置面板
 │   ├── host/                    # 宿主逻辑：提问/审批并发桥、会话状态监控、HTTP/Bridge 路由、Electron 子进程托管
 │   └── shared/                  # 双端共享常量、Zod 配置模型、交互与通知纯类型
 ├── runtime/electron-helper/     # 独立 Electron 透明置顶窗口、dsh-pet:// Range 协议、系统托盘与玻璃拟态卡片 UI

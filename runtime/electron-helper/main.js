@@ -75,6 +75,7 @@ let shuttingDown = false;
 let instanceLock = null;
 let standbyTimer = null;
 let fullscreenTimer = null;
+let configPollTimer = null;
 let hiddenForFullscreen = false;
 let userHidden = false;
 let windowAlwaysOnTop = true;
@@ -90,6 +91,7 @@ function shutdown() {
   if (taskbarTimer) clearInterval(taskbarTimer);
   if (standbyTimer) clearInterval(standbyTimer);
   if (fullscreenTimer) clearInterval(fullscreenTimer);
+  if (configPollTimer) clearInterval(configPollTimer);
   instanceLock?.release();
   trayCtrl?.destroy();
   bridge.close();
@@ -200,7 +202,7 @@ function createWindow() {
   require('node:readline')
     .createInterface({ input: process.stdin })
     .on('line', (action) => {
-      if (win.isDestroyed() || !['show', 'reset'].includes(action)) return;
+      if (win.isDestroyed() || !['show', 'reset', 'card'].includes(action)) return;
       if (action === 'reset') {
         const a = screen.getPrimaryDisplay().workArea;
         win.setPosition(
@@ -210,6 +212,7 @@ function createWindow() {
       }
       if (win.isMinimized()) win.restore();
       win.showInactive();
+      if (action === 'card') win.webContents.send('pet:tray-action', { action: 'toggle-card' });
       reportWindow();
     });
   let loaded = false;
@@ -323,6 +326,10 @@ function registerIpc() {
     void syncFullscreenVisibility();
   });
 
+  ipcMain.on('pet:host-config', (_event, payload) => {
+    applyHostConfig(payload);
+  });
+
   ipcMain.on('pet:request-focus', () => {
     if (!mainWin || mainWin.isDestroyed()) return;
     applyIgnoreMouse(false);
@@ -371,16 +378,78 @@ function registerIpc() {
   });
 }
 
+function ensureTray() {
+  const wantTray = latestConfig.trayEnabled !== false;
+  if (!wantTray) {
+    trayCtrl?.destroy();
+    trayCtrl = null;
+    return;
+  }
+  if (trayCtrl) {
+    trayCtrl.refresh();
+    return;
+  }
+  try {
+    trayCtrl = createTray({
+      assetsRoot: ASSETS_ROOT,
+      isVisible: () => Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible()),
+      onToggleVisible: () => {
+        if (!mainWin || mainWin.isDestroyed()) return;
+        if (mainWin.isVisible()) {
+          userHidden = true;
+          mainWin.hide();
+        } else {
+          userHidden = false;
+          hiddenForFullscreen = false;
+          mainWin.show();
+        }
+      },
+      onOpenCard: () => {
+        if (!mainWin || mainWin.isDestroyed()) return;
+        if (!mainWin.isVisible()) mainWin.show();
+        mainWin.webContents.send('pet:tray-action', { action: 'open-card' });
+      },
+      onRevealHost: () => {
+        void bridge.request('POST', '/dsh-tensuu-pet/reveal');
+      },
+      onUpdateConfig: (patch) => {
+        latestConfig = { ...latestConfig, ...patch };
+        trayCtrl?.refresh();
+        void bridge.request('PUT', '/dsh-tensuu-pet/config', JSON.stringify(patch));
+      },
+      getConfig: () => latestConfig,
+    });
+  } catch {
+    trayCtrl = null;
+  }
+}
+
+function applyHostConfig(next) {
+  if (!next || typeof next !== 'object') return;
+  latestConfig = { ...latestConfig, ...next };
+  hideOnFullscreen = latestConfig.hideOnFullscreen !== false;
+  applyAlwaysOnTop(latestConfig.alwaysOnTop !== false);
+  ensureTray();
+  void syncFullscreenVisibility();
+}
+
 async function syncConfigFromHost() {
   try {
     const res = await bridge.request('GET', '/dsh-tensuu-pet/config');
     if (res.status === 200 && res.body) {
-      latestConfig = JSON.parse(res.body);
-      trayCtrl?.refresh();
+      applyHostConfig(JSON.parse(res.body));
     }
   } catch {
     /* 忽略初始同步失败 */
   }
+}
+
+function startConfigPoll() {
+  if (configPollTimer) clearInterval(configPollTimer);
+  configPollTimer = setInterval(() => {
+    void syncConfigFromHost();
+  }, 2000);
+  configPollTimer.unref?.();
 }
 
 async function bootDesktopPet() {
@@ -393,42 +462,8 @@ async function bootDesktopPet() {
   await syncConfigFromHost();
   hideOnFullscreen = latestConfig.hideOnFullscreen !== false;
   applyAlwaysOnTop(latestConfig.alwaysOnTop !== false);
-
-  if (latestConfig.trayEnabled !== false) {
-    try {
-      trayCtrl = createTray({
-        assetsRoot: ASSETS_ROOT,
-        isVisible: () => Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isVisible()),
-        onToggleVisible: () => {
-          if (!mainWin || mainWin.isDestroyed()) return;
-          if (mainWin.isVisible()) {
-            userHidden = true;
-            mainWin.hide();
-          } else {
-            userHidden = false;
-            hiddenForFullscreen = false;
-            mainWin.show();
-          }
-        },
-        onOpenCard: () => {
-          if (!mainWin || mainWin.isDestroyed()) return;
-          if (!mainWin.isVisible()) mainWin.show();
-          mainWin.webContents.send('pet:tray-action', { action: 'open-card' });
-        },
-        onRevealHost: () => {
-          void bridge.request('POST', '/dsh-tensuu-pet/reveal');
-        },
-        onUpdateConfig: (patch) => {
-          latestConfig = { ...latestConfig, ...patch };
-          trayCtrl?.refresh();
-          void bridge.request('PUT', '/dsh-tensuu-pet/config', JSON.stringify(patch));
-        },
-        getConfig: () => latestConfig,
-      });
-    } catch {
-      trayCtrl = null;
-    }
-  }
+  ensureTray();
+  startConfigPoll();
 
   if (
     shouldRunTaskbarWatchdog(
