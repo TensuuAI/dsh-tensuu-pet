@@ -221,7 +221,7 @@ describe('SessionWatch & ToolDetail', () => {
     assert.equal(h.workflow.snapshot().errorUnreadCount, 0);
   });
 
-  it('ignores scheduled automation sessions', () => {
+  it('ignores scheduled turns', () => {
     const h = makeWatchHarness();
     const sched: HostSessionLike = { header: { id: 'auto' } };
     h.emit(sched, { type: 'turn/start', seq: 1 });

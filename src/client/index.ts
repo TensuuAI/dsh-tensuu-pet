@@ -121,8 +121,8 @@ const STRINGS = {
     notificationsEnabledHint: '同一会话只保留最新一条通知。',
     clickSoundEnabled: '点击反馈音效',
     clickSoundEnabledHint: '点击桌宠时播放内置音效。',
-    automationSilent: '静默定时自动化回合',
-    automationSilentHint: '定时任务触发的会话不弹出打扰。',
+    automationSilent: '忽略定时任务回合',
+    automationSilentHint: '定时任务触发的回合不显示工作状态、不计入待办、不发通知；其中的提问与审批只在网页端处理。',
     idle: '空闲动画',
     idleRandomAnimations: '空闲随机动作',
     idleRandomAnimationsHint: '空闲时从素材库轮播轻松小动作；关闭后只循环待机动作。',
@@ -173,8 +173,9 @@ const STRINGS = {
     notificationsEnabledHint: 'Each session keeps only the latest notification.',
     clickSoundEnabled: 'Click sound',
     clickSoundEnabledHint: 'Play the built-in sound when the pet is clicked.',
-    automationSilent: 'Silence scheduled automation',
-    automationSilentHint: 'Scheduled automation turns stay quiet.',
+    automationSilent: 'Ignore scheduled turns',
+    automationSilentHint:
+      'Scheduled turns skip pet status, todos, and notifications; questions and approvals appear only in the web UI.',
     idle: 'Idle animation',
     idleRandomAnimations: 'Random idle actions',
     idleRandomAnimationsHint:

@@ -216,11 +216,14 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     publishEffectiveWorkStatus();
   });
 
+  // session-watch 晚于桥接注册：经装配根的可变引用接入，请求到达时才解引用，注册顺序不再影响请求路径。
+  let isSessionSilent: ((sessionId: string) => boolean) | null = null;
   const questionsBridge = registerQuestionsBridge({
     ctx,
     queue,
     logger,
     onNotify: emitNotify,
+    isSessionSilent: (sessionId) => isSessionSilent?.(sessionId) ?? false,
   });
 
   registerApprovalBridge({
@@ -228,9 +231,10 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     queue,
     logger,
     onNotify: emitNotify,
+    isSessionSilent: (sessionId) => isSessionSilent?.(sessionId) ?? false,
   });
 
-  registerSessionWatch({
+  const sessionWatch = registerSessionWatch({
     ctx,
     workflow,
     queue,
@@ -239,6 +243,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     onWorkStatusChange: publishEffectiveWorkStatus,
     onNotify: emitNotify,
   });
+  isSessionSilent = sessionWatch.isSilentSession;
 
   let launcher: DesktopPetLauncher | null = null;
 

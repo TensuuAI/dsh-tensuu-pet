@@ -30,6 +30,8 @@ export interface QuestionsBridgeDeps {
   readonly queue: InteractionQueue;
   readonly logger: HostLogger;
   readonly onNotify: (frame: NotifyFrame) => void;
+  /** 会话处于定时静默回合时为真；缺省视为不静默，请求照常入队。 */
+  readonly isSessionSilent?: (sessionId: string) => boolean;
   readonly nowMs?: () => number;
 }
 
@@ -87,14 +89,20 @@ function firstQuestionText(questions: readonly AskUserQuestionItem[]): string {
 export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBridge {
   const { ctx, queue, logger, onNotify } = deps;
   const nowMs = deps.nowMs ?? Date.now;
+  const isSessionSilent = deps.isSessionSilent ?? (() => false);
 
   ctx.effect(() => {
     const dispose = ctx.on(
       'user-questions/request',
       (request: AskUserQuestionRequestEvent, next: () => Promise<AskUserQuestionAnswer>) => {
+        if (request.signal?.aborted) {
+          return Promise.reject(request.signal.reason ?? new Error('ask_user_question aborted'));
+        }
         const id = `q_${randomUUID()}`;
         const agent = request.agent as HostAgentLike | undefined;
         const sessionId = sessionIdOf(agent);
+        // 定时静默回合的提问只在网页端处理：先于标题解析、队列与宿主服务读取直接透传真实瀑布流。
+        if (isSessionSilent(sessionId)) return next();
         const sessionTitle = sessionTitleOf(ctx, agent, sessionId);
         const callId = request.wait?.callId ? String(request.wait.callId) : null;
         const timeoutId = request.timeout?.id ?? null;
@@ -119,9 +127,6 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
           rejectDesktop(request.signal?.reason ?? new Error('ask_user_question aborted'));
         };
 
-        if (request.signal?.aborted) {
-          return Promise.reject(request.signal.reason ?? new Error('ask_user_question aborted'));
-        }
         request.signal?.addEventListener('abort', onAbort, { once: true });
 
         const hostUserQuestions = resolveHostService<HostUserQuestionsService>(ctx, 'userQuestions');
@@ -201,7 +206,7 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
 
   return {
     registerContinued(sessionId, callId, questions) {
-      if (questions.length === 0) return;
+      if (questions.length === 0 || isSessionSilent(sessionId)) return;
       const id = `qc_${sessionId}_${callId}`;
       const title = sessionTitleFromRegistry(ctx, sessionId);
       const item = queue.enqueueQuestion({

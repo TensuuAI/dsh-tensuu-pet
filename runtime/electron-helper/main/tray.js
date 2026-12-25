@@ -114,7 +114,7 @@ function createTray(deps) {
         click: (item) => deps.onUpdateConfig({ hideOnFullscreen: item.checked }),
       },
       {
-        label: '静默定时自动化回合',
+        label: '忽略定时任务回合',
         type: 'checkbox',
         checked: menu.automationSilent,
         click: (item) => deps.onUpdateConfig({ automationSilent: item.checked }),

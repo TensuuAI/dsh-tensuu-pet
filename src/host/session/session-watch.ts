@@ -35,6 +35,12 @@ export interface SessionWatchDeps {
   readonly watchdogTickMs?: number;
 }
 
+/** 会话事件观察器句柄：向提问/审批桥接暴露静默定时回合状态。 */
+export interface SessionWatchHandle {
+  /** 会话或其子代理位于未解除的定时静默回合内时为真。 */
+  readonly isSilentSession: (sessionId: string) => boolean;
+}
+
 /** 提取工具事件上的 callId。 */
 function callIdOf(event: Record<string, unknown>): string | null {
   const data = event.data as
@@ -72,8 +78,8 @@ function listen(ctx: HostContext, event: string, listener: (...args: unknown[]) 
   }
 }
 
-/** 挂载会话事件观察器，并将全部清理句柄交由 `ctx.effect` 统一回收。 */
-export function registerSessionWatch(deps: SessionWatchDeps): void {
+/** 挂载会话事件观察器，返回句柄并将全部清理句柄交由 `ctx.effect` 统一回收。 */
+export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle {
   const { ctx, workflow, queue, questionsBridge, isAutomationSilent, onWorkStatusChange, onNotify } = deps;
   const staleMs = deps.staleMs ?? WORK_STATUS_STALE_MS;
   const watchdogTickMs = deps.watchdogTickMs ?? WORK_STATUS_WATCHDOG_TICK_MS;
@@ -311,6 +317,9 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     }
   };
 
+  // 定时回合静默状态唯一存在于 silentRoots，句柄经闭包实时读取，不维护第二份集合。
+  const isSilentSession = (sessionId: string): boolean => silentRoots.has(tree.resolveRootId(sessionId));
+
   const handleSubagentStart = (payload: unknown): void => {
     const record = asRecord(payload);
     const runId = stringField(record, 'runId');
@@ -422,6 +431,8 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
       workflow.dispose();
     };
   }, 'tensuu-pet: session watch');
+
+  return { isSilentSession };
 }
 /** 把宽限结束事件映射为系统通知帧。 */
 export function settledEventToNotify(event: RootSettledEvent, id: string): NotifyFrame | null {

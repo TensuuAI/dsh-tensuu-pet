@@ -19,6 +19,8 @@ export interface ApprovalBridgeDeps {
   readonly queue: InteractionQueue;
   readonly logger: HostLogger;
   readonly onNotify: (frame: NotifyFrame) => void;
+  /** 会话处于定时静默回合时为真；缺省视为不静默，请求照常入队。 */
+  readonly isSessionSilent?: (sessionId: string) => boolean;
   readonly nowMs?: () => number;
 }
 
@@ -43,6 +45,7 @@ function sessionTitleFromRegistry(ctx: HostContext, sessionId: string): string |
 export function registerApprovalBridge(deps: ApprovalBridgeDeps): void {
   const { ctx, queue, logger, onNotify } = deps;
   const nowMs = deps.nowMs ?? Date.now;
+  const isSessionSilent = deps.isSessionSilent ?? (() => false);
 
   ctx.effect(() => {
     const dispose = ctx.on(
@@ -50,10 +53,13 @@ export function registerApprovalBridge(deps: ApprovalBridgeDeps): void {
       (request: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>) => {
         if (request.signal?.aborted) return Promise.resolve('cancelled');
 
-        const id = `a_${randomUUID()}`;
         const agent = request.agent as HostAgentLike | undefined;
         const session = agent?.session;
         const sessionId = String(session?.header?.id ?? session?.id ?? agent?.id ?? 'unknown');
+        // 定时静默回合的审批只在网页端处理：透传给真实瀑布流，不入队、不通知、不触碰桌面宿主服务。
+        if (isSessionSilent(sessionId)) return next();
+
+        const id = `a_${randomUUID()}`;
         const sessionTitle = session?.header?.title?.trim() || sessionTitleFromRegistry(ctx, sessionId);
         const callId = request.callId ? String(request.callId) : null;
         const displayReason = localizedReasonOf(request);

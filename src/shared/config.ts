@@ -39,7 +39,7 @@ export const petConfigSchema = z
     notificationsEnabled: z.boolean().default(true),
     /** 点击宠物时是否播放内置音效。 */
     clickSoundEnabled: z.boolean().default(true),
-    /** 是否静默定时自动化任务触发的会话回合。 */
+    /** 是否忽略定时任务触发的回合：不显示工作状态、不计待办、不发通知。 */
     automationSilent: z.boolean().default(false),
     /** 是否在系统托盘常驻快捷图标。 */
     trayEnabled: z.boolean().default(true),
