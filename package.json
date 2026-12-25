@@ -89,7 +89,7 @@
     "build": "tsdown && npm run types",
     "types": "tsc -p tsconfig.types.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
+    "test": "node --experimental-strip-types --test \"src/**/*.test.ts\" \"scripts/verify-cordis-optional-services.mjs\"",
     "lint": "eslint src scripts runtime/electron-helper",
     "format": "prettier --write \"src/**/*.ts\" \"scripts/**/*.mjs\" \"runtime/electron-helper/**/*.{js,css,html}\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"scripts/**/*.mjs\" \"runtime/electron-helper/**/*.{js,css,html}\"",

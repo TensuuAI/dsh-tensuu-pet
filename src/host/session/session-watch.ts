@@ -8,6 +8,7 @@ import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions';
 import { WORK_STATUS_STALE_MS, WORK_STATUS_WATCHDOG_TICK_MS } from '../../shared/constants.ts';
 import type { NotifyFrame } from '../../shared/notify.ts';
 import type { HostContext, HostSessionLike } from '../context.ts';
+import { resolveHostService } from '../context.ts';
 import type { InteractionQueue } from '../interaction/queue.ts';
 import type { QuestionsBridge } from '../interaction/questions-bridge.ts';
 import {
@@ -87,8 +88,9 @@ export function registerSessionWatch(deps: SessionWatchDeps): void {
     if (meta) tree.remember(meta);
     const actorId = meta?.id ?? 'unknown';
     const parentId = session.header?.parentSession;
-    if (parentId && ctx.sessions?.get) {
-      const parent = ctx.sessions.get(parentId);
+    if (parentId) {
+      const sessions = resolveHostService<{ get?(id: string): HostSessionLike | undefined }>(ctx, 'sessions');
+      const parent = sessions?.get?.(parentId);
       const parentMeta = sessionMetaOf(parent);
       if (parentMeta) tree.remember(parentMeta);
     }

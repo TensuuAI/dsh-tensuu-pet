@@ -27,6 +27,22 @@ function makeFakeCtx(liveAgents: Map<string, HostAgentLike> = new Map()) {
   let prepended = false;
   const holdCalls: Array<{ agent: unknown; id: QuestionTimeoutId }> = [];
   const answerCalls: Array<{ agent: unknown; callId: string; answer: AskUserQuestionAnswer }> = [];
+  const services = new Map<string, unknown>([
+    ['agents', { get: (sid: string) => liveAgents.get(sid) }],
+    [
+      'userQuestions',
+      {
+        holdTimeout: (agent: unknown, id: QuestionTimeoutId) => {
+          holdCalls.push({ agent, id });
+          return true;
+        },
+        answer: (agent: unknown, callId: string, answer: AskUserQuestionAnswer) => {
+          answerCalls.push({ agent, callId, answer });
+          return true;
+        },
+      },
+    ],
+  ]);
 
   const ctx = {
     on: (_event: string, listener: QuestionHandler, options?: { prepend?: boolean }) => {
@@ -37,17 +53,7 @@ function makeFakeCtx(liveAgents: Map<string, HostAgentLike> = new Map()) {
       };
     },
     effect: (fn: () => void | (() => void)) => fn() ?? (() => undefined),
-    agents: { get: (sid: string) => liveAgents.get(sid) },
-    userQuestions: {
-      holdTimeout: (agent: unknown, id: QuestionTimeoutId) => {
-        holdCalls.push({ agent, id });
-        return true;
-      },
-      answer: (agent: unknown, callId: string, answer: AskUserQuestionAnswer) => {
-        answerCalls.push({ agent, callId, answer });
-        return true;
-      },
-    },
+    get: <T>(name: string) => services.get(name) as T | undefined,
   } as unknown as HostContext;
 
   return {

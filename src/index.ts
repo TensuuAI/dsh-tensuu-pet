@@ -13,7 +13,7 @@ import { BADGE_ALIGNS, defaultPetConfig, PET_CORNERS, type PetConfig } from './s
 import { PLUGIN_NAME, ROUTE_PREFIX } from './shared/constants.ts';
 import { frameToNotification, type NotifyFrame } from './shared/notify.ts';
 import { ConfigStore } from './host/config-store.ts';
-import { resolveHostLogger, type HostContext, type HostLogger } from './host/context.ts';
+import { resolveHostLogger, resolveHostService, type HostContext, type HostLogger } from './host/context.ts';
 import { DesktopPetLauncher } from './host/desktop/launcher.ts';
 import { registerApprovalBridge } from './host/interaction/approval-bridge.ts';
 import { humanTodoBubbleText, latestPendingInteraction } from './host/interaction/human-todo-text.ts';
@@ -264,7 +264,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
 
   // 挂载到 DSH webServer（优先使用 ctx.inject 动态热挂接，兼容 webServer 晚于本插件启动或热重载）
   const mountWebServer = (scope: HostContext): void => {
-    const server = scope.webServer ?? (scope.get?.('webServer') as HostContext['webServer']);
+    const server = resolveHostService<HostContext['webServer']>(scope, 'webServer');
     if (!server) return;
     scope.effect(() => {
       const unregister = server.register({
@@ -331,7 +331,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     handleRoute,
     packageRoot: PACKAGE_ROOT,
     resolveHostOrigin: () => {
-      const server = ctx.webServer ?? (ctx.get?.('webServer') as HostContext['webServer']);
+      const server = resolveHostService<HostContext['webServer']>(ctx, 'webServer');
       if (server?.getOrigin) return server.getOrigin();
       if (typeof server?.port === 'number' && server.port > 0) return `http://127.0.0.1:${server.port}`;
       return '';

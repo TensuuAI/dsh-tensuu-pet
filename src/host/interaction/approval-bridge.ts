@@ -10,6 +10,7 @@ import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-use
 import type { InteractionSubmitResult, UserApprovalDecision } from '../../shared/interaction.ts';
 import type { NotifyFrame } from '../../shared/notify.ts';
 import type { HostAgentLike, HostContext, HostLogger } from '../context.ts';
+import { resolveHostService } from '../context.ts';
 import type { InteractionQueue } from './queue.ts';
 
 /** 权限审批桥接依赖。 */
@@ -29,6 +30,15 @@ function localizedReasonOf(req: ApprovalRequestEvent): string | null {
   return candidate || null;
 }
 
+/** 按会话 id 从宿主注册表查标题；未提供注册表时返回 null。 */
+function sessionTitleFromRegistry(ctx: HostContext, sessionId: string): string | null {
+  const sessions = resolveHostService<{ get?(id: string): { header?: { title?: string } } | undefined }>(
+    ctx,
+    'sessions',
+  );
+  return sessions?.get?.(sessionId)?.header?.title?.trim() || null;
+}
+
 /** 挂载工具权限审批瀑布流拦截器。 */
 export function registerApprovalBridge(deps: ApprovalBridgeDeps): void {
   const { ctx, queue, logger, onNotify } = deps;
@@ -44,8 +54,7 @@ export function registerApprovalBridge(deps: ApprovalBridgeDeps): void {
         const agent = request.agent as HostAgentLike | undefined;
         const session = agent?.session;
         const sessionId = String(session?.header?.id ?? session?.id ?? agent?.id ?? 'unknown');
-        const sessionTitle =
-          session?.header?.title?.trim() || ctx.sessions?.get?.(sessionId)?.header?.title?.trim() || null;
+        const sessionTitle = session?.header?.title?.trim() || sessionTitleFromRegistry(ctx, sessionId);
         const callId = request.callId ? String(request.callId) : null;
         const displayReason = localizedReasonOf(request);
 

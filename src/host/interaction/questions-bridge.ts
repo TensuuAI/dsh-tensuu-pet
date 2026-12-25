@@ -14,7 +14,14 @@ import type {
 } from '@deepseek-ai/dsh-user-questions/types';
 import type { InteractionSubmitResult } from '../../shared/interaction.ts';
 import type { NotifyFrame } from '../../shared/notify.ts';
-import type { HostAgentLike, HostContext, HostLogger } from '../context.ts';
+import type {
+  HostAgentLike,
+  HostContext,
+  HostLogger,
+  HostAgentsService,
+  HostUserQuestionsService,
+} from '../context.ts';
+import { resolveHostService } from '../context.ts';
 import type { InteractionQueue } from './queue.ts';
 
 /** 提问桥接依赖。 */
@@ -41,17 +48,26 @@ function errorCodeOf(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
-/** 从提问请求里的 Agent 推断所属会话 ID 与标题。 */
-function sessionMetaOf(
-  ctx: HostContext,
-  agent: HostAgentLike | undefined,
-): { readonly sessionId: string; readonly sessionTitle: string | null } {
+/** 从宿主会话注册表按 id 查会话标题；注册表未提供时返回 null。 */
+function sessionTitleFromRegistry(ctx: HostContext, sessionId: string): string | null {
+  const sessions = resolveHostService<{ get?(id: string): { header?: { title?: string } } | undefined }>(
+    ctx,
+    'sessions',
+  );
+  return sessions?.get?.(sessionId)?.header?.title?.trim() || null;
+}
+
+/** 从提问请求里的 Agent 提取所属会话 ID。 */
+function sessionIdOf(agent: HostAgentLike | undefined): string {
   const session = agent?.session;
-  const sessionId = String(session?.header?.id ?? session?.id ?? agent?.id ?? 'unknown');
-  const fromHeader = session?.header?.title?.trim();
-  if (fromHeader) return { sessionId, sessionTitle: fromHeader };
-  const fromRegistry = ctx.sessions?.get?.(sessionId)?.header?.title?.trim();
-  return { sessionId, sessionTitle: fromRegistry || null };
+  return String(session?.header?.id ?? session?.id ?? agent?.id ?? 'unknown');
+}
+
+/** 从提问请求里的 Agent 推断所属会话标题；请求头缺失时回查宿主会话注册表。 */
+function sessionTitleOf(ctx: HostContext, agent: HostAgentLike | undefined, sessionId: string): string | null {
+  const fromHeader = agent?.session?.header?.title?.trim();
+  if (fromHeader) return fromHeader;
+  return sessionTitleFromRegistry(ctx, sessionId);
 }
 
 /** 取首道题目的可读题干，用于原生系统通知正文。 */
@@ -78,7 +94,8 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
       (request: AskUserQuestionRequestEvent, next: () => Promise<AskUserQuestionAnswer>) => {
         const id = `q_${randomUUID()}`;
         const agent = request.agent as HostAgentLike | undefined;
-        const { sessionId, sessionTitle } = sessionMetaOf(ctx, agent);
+        const sessionId = sessionIdOf(agent);
+        const sessionTitle = sessionTitleOf(ctx, agent, sessionId);
         const callId = request.wait?.callId ? String(request.wait.callId) : null;
         const timeoutId = request.timeout?.id ?? null;
 
@@ -107,6 +124,7 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
         }
         request.signal?.addEventListener('abort', onAbort, { once: true });
 
+        const hostUserQuestions = resolveHostService<HostUserQuestionsService>(ctx, 'userQuestions');
         const item = queue.enqueueQuestion({
           id,
           sessionId,
@@ -126,10 +144,10 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
             return { ok: true, id };
           },
           onHoldTimeout:
-            timeoutId && agent && typeof ctx.userQuestions?.holdTimeout === 'function'
+            timeoutId && agent && typeof hostUserQuestions?.holdTimeout === 'function'
               ? () => {
                   try {
-                    return ctx.userQuestions?.holdTimeout?.(agent, timeoutId) === true;
+                    return hostUserQuestions?.holdTimeout?.(agent, timeoutId) === true;
                   } catch {
                     return false;
                   }
@@ -185,7 +203,7 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
     registerContinued(sessionId, callId, questions) {
       if (questions.length === 0) return;
       const id = `qc_${sessionId}_${callId}`;
-      const title = ctx.sessions?.get?.(sessionId)?.header?.title?.trim() ?? null;
+      const title = sessionTitleFromRegistry(ctx, sessionId);
       const item = queue.enqueueQuestion({
         id,
         sessionId,
@@ -195,8 +213,8 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
         createdAtMs: nowMs(),
         questions,
         onSubmit: (answer): InteractionSubmitResult => {
-          const userQuestions = ctx.userQuestions ?? ctx.get?.('userQuestions');
-          const agents = ctx.agents ?? ctx.get?.('agents');
+          const userQuestions = resolveHostService<HostUserQuestionsService>(ctx, 'userQuestions');
+          const agents = resolveHostService<HostAgentsService>(ctx, 'agents');
           const liveAgent = (agents as { get?: (sid: string) => unknown } | undefined)?.get?.(sessionId);
           if (!liveAgent) {
             return {

@@ -122,9 +122,20 @@ export function isDesktopHost(): boolean {
   return Boolean(process.versions.electron);
 }
 
+/**
+ * 按名读取未注入的宿主可选服务。
+ *
+ * Cordis Context 代理对未注入服务的属性读取直接抛错，可选链没有保护作用；
+ * `ctx.get` 经 `reflect.get` 查不到时返回 undefined，是唯一安全的动态读取入口。
+ * 本插件保持 `inject: []`，所有可选服务读取必须经此函数。
+ */
+export function resolveHostService<T>(ctx: HostContext, name: string): T | undefined {
+  return ctx.get?.<T>(name);
+}
+
 /** 从宿主上下文获取带插件前缀的结构化日志器。 */
 export function resolveHostLogger(ctx: HostContext, scope: string): HostLogger {
-  const fromCtx = ctx.logger?.(scope);
+  const fromCtx = typeof ctx.logger === 'function' ? ctx.logger(scope) : undefined;
   if (fromCtx) return fromCtx;
   return {
     info: () => undefined,
