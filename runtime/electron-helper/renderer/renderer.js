@@ -152,6 +152,10 @@
     syncAnimation();
   });
 
+  petVideoEl.addEventListener('loadeddata', () => {
+    positionWorkflowBadges();
+  });
+
   function scheduleIdleRandom() {
     if (idleRandomTimer) clearInterval(idleRandomTimer);
     idleRandomTimer = setInterval(
@@ -279,7 +283,7 @@
     return value === 'left' || value === 'center' || value === 'right' ? value : 'right';
   }
 
-  /** 动画画布与工作卡片同一水平框：宽 400，右缘对齐窗口右内边距。 */
+  /** 动画画布与工作卡片同一水平框：宽 400，右缘对齐窗口右内边距。居右仍贴这条右缘。 */
   function animationCanvasRect() {
     const card = workCardEl.getBoundingClientRect();
     if (card.width > 0) return card;
@@ -288,18 +292,20 @@
     return { left: right - width, right, width, top: 0, bottom: 0, height: 0 };
   }
 
-  /** 角标水平对齐整幅动画画布；竖直仍贴在气泡、角色和状态图标上方。 */
+  /** 居右保持画布右缘；居中对齐人物中线；居左把居右位置沿人物中线镜像。 */
   function positionWorkflowBadges() {
     if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
     const petBox = petVideoEl.getBoundingClientRect();
     const badges = workflowBadgesEl.getBoundingClientRect();
-    if (!(badges.width > 0)) return;
+    if (!(badges.width > 0) || !(petBox.width > 0)) return;
     const canvas = animationCanvasRect();
     const align = badgeAlignOf();
     const gap = 9;
-    let left = canvas.right - badges.width;
-    if (align === 'left') left = canvas.left;
-    else if (align === 'center') left = canvas.left + canvas.width / 2 - badges.width / 2;
+    const axis = petBox.left + petBox.width / 2;
+    const rightEdge = canvas.right;
+    let left = rightEdge - badges.width;
+    if (align === 'center') left = axis - badges.width / 2;
+    else if (align === 'left') left = axis - (rightEdge - axis);
     const bubbleRect = statusBubbleEl.getBoundingClientRect();
     const bubbleVisible = !bubbleWrapEl.classList.contains('hidden') && bubbleRect.width > 0 && bubbleRect.height > 0;
     const bubbleTop = bubbleVisible ? bubbleRect.top : petBox.top;
