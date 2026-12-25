@@ -38,7 +38,6 @@
       clickSoundEnabled: true,
       idleRandomAnimations: true,
       idleAnimationIntervalSec: 18,
-      idleQuietMode: false,
       alwaysOnTop: true,
       hideOnFullscreen: true,
       automationSilent: false,
@@ -160,7 +159,7 @@
     if (idleRandomTimer) clearInterval(idleRandomTimer);
     idleRandomTimer = setInterval(
       () => {
-        if (!state.config?.idleRandomAnimations || state.config?.idleQuietMode) return;
+        if (!state.config?.idleRandomAnimations) return;
         if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
         if (oneShotAnimation) return;
         playAnimation(picker.pickRandomIdle(), true);
@@ -506,9 +505,6 @@
     });
     addItem('空闲随机动作', cfg.idleRandomAnimations !== false ? '开' : '关', () => {
       void apiJson('/config', 'PUT', { idleRandomAnimations: cfg.idleRandomAnimations === false });
-    });
-    addItem('安静空闲', cfg.idleQuietMode ? '开' : '关', () => {
-      void apiJson('/config', 'PUT', { idleQuietMode: !cfg.idleQuietMode });
     });
     addItem('窗口置顶', cfg.alwaysOnTop !== false ? '开' : '关', () => {
       void apiJson('/config', 'PUT', { alwaysOnTop: cfg.alwaysOnTop === false });

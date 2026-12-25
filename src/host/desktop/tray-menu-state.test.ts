@@ -9,7 +9,7 @@ const { trayMenuState } = require('../../../runtime/electron-helper/main/tray-me
     sizeMedium: boolean;
     sizeLarge: boolean;
     autoExpandCard: boolean;
-    idleQuietMode: boolean;
+    idleRandomAnimations: boolean;
     alwaysOnTop: boolean;
     hideOnFullscreen: boolean;
     automationSilent: boolean;
@@ -23,7 +23,7 @@ describe('tray menu state', () => {
       sizePx: 440,
       autoExpandCard: false,
       clickSoundEnabled: false,
-      idleQuietMode: true,
+      idleRandomAnimations: false,
       alwaysOnTop: false,
       hideOnFullscreen: false,
       automationSilent: true,
@@ -31,7 +31,7 @@ describe('tray menu state', () => {
     assert.equal(initial.sizeLarge, true);
     assert.equal(initial.autoExpandCard, false);
     assert.equal(initial.clickSoundEnabled, false);
-    assert.equal(initial.idleQuietMode, true);
+    assert.equal(initial.idleRandomAnimations, false);
     assert.equal(initial.alwaysOnTop, false);
     assert.equal(initial.hideOnFullscreen, false);
     assert.equal(initial.automationSilent, true);
@@ -40,7 +40,7 @@ describe('tray menu state', () => {
       sizePx: 440,
       autoExpandCard: true,
       clickSoundEnabled: false,
-      idleQuietMode: true,
+      idleRandomAnimations: false,
       alwaysOnTop: false,
       hideOnFullscreen: false,
       automationSilent: true,

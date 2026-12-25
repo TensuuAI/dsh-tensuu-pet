@@ -102,12 +102,6 @@ function createTray(deps) {
         click: (item) => deps.onUpdateConfig({ idleRandomAnimations: item.checked }),
       },
       {
-        label: '安静空闲（只播待机呼吸）',
-        type: 'checkbox',
-        checked: menu.idleQuietMode,
-        click: (item) => deps.onUpdateConfig({ idleQuietMode: item.checked }),
-      },
-      {
         label: '窗口置顶',
         type: 'checkbox',
         checked: menu.alwaysOnTop,

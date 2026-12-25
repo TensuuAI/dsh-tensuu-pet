@@ -45,12 +45,10 @@ export const petConfigSchema = z
     trayEnabled: z.boolean().default(true),
     /** 拖拽宠物时是否限制在当前显示器工作区内。 */
     confineToScreen: z.boolean().default(true),
-    /** 空闲时是否从全部 115 个素材中随机轮播轻松小动作。 */
+    /** 空闲时是否从全部 115 个素材中随机轮播轻松小动作；关闭后只循环待机动作。 */
     idleRandomAnimations: z.boolean().default(true),
     /** 空闲随机动作的间隔秒数。 */
     idleAnimationIntervalSec: z.number().int().min(8).max(300).default(18),
-    /** 安静空闲：只播待机呼吸，不随机插播小动作。 */
-    idleQuietMode: z.boolean().default(false),
     /** 桌宠窗口是否始终置顶。 */
     alwaysOnTop: z.boolean().default(true),
     /** 前台窗口全屏时是否自动隐藏桌宠。 */
@@ -87,13 +85,33 @@ export function defaultPetConfig(): PetConfig {
 }
 
 /**
+ * 折算旧版「仅待机动作」开关：quiet===true 一律令 idleRandomAnimations=false。
+ *
+ * 旧版渲染条件为 `!idleRandomAnimations || idleQuietMode`，落盘 `{ idleRandomAnimations: true, idleQuietMode: true }`
+ * 的用户实际被 quiet 压制随机动作；此时保留 true 会丢失用户设置。quiet===false 时
+ * quiet 不参与渲染条件，保留已有 idleRandomAnimations（缺失按默认 true）。
+ * @param raw - 旧版落盘配置或补丁；删除其中的 idleQuietMode 键。
+ * @returns 折算后的记录；迁移幂等，可重复执行。
+ */
+export function migrateLegacyPetConfig(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const record = { ...(raw as Record<string, unknown>) };
+  const quiet = record.idleQuietMode;
+  delete record.idleQuietMode;
+  if (typeof quiet === 'boolean') {
+    record.idleRandomAnimations = quiet ? false : (record.idleRandomAnimations ?? true);
+  }
+  return record;
+}
+
+/**
  * 解析并校验完整配置对象。
  *
  * @param raw - 外部未校验输入（如磁盘 JSON 或路由参数）。
  * @returns 已填满默认值的只读配置，或带结构化错误码的失败结果。
  */
 export function parsePetConfig(raw: unknown): ConfigParseResult {
-  const result = petConfigSchema.safeParse(raw ?? {});
+  const result = petConfigSchema.safeParse(migrateLegacyPetConfig(raw ?? {}));
   if (!result.success) {
     const first = result.error.issues[0];
     const path = first && first.path.length > 0 ? first.path.join('.') : 'config';
@@ -116,7 +134,7 @@ export function parsePetConfig(raw: unknown): ConfigParseResult {
  * @returns 合并后的只读配置或校验错误。
  */
 export function applyPetConfigPatch(current: PetConfig, rawPatch: unknown): ConfigParseResult {
-  const patchResult = petConfigPatchSchema.safeParse(rawPatch);
+  const patchResult = petConfigPatchSchema.safeParse(migrateLegacyPetConfig(rawPatch));
   if (!patchResult.success) {
     const first = patchResult.error.issues[0];
     const path = first && first.path.length > 0 ? first.path.join('.') : 'patch';

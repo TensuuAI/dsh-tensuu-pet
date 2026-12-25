@@ -14,7 +14,6 @@ function trayMenuState(cfg) {
     notificationsEnabled: cfg?.notificationsEnabled !== false,
     clickSoundEnabled: cfg?.clickSoundEnabled !== false,
     idleRandomAnimations: cfg?.idleRandomAnimations !== false,
-    idleQuietMode: Boolean(cfg?.idleQuietMode),
     alwaysOnTop: cfg?.alwaysOnTop !== false,
     hideOnFullscreen: cfg?.hideOnFullscreen !== false,
     automationSilent: Boolean(cfg?.automationSilent),

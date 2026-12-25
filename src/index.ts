@@ -53,7 +53,6 @@ export const Config = Schema.object({
   confineToScreen: Schema.boolean().default(DEFAULTS.confineToScreen),
   idleRandomAnimations: Schema.boolean().default(DEFAULTS.idleRandomAnimations),
   idleAnimationIntervalSec: Schema.number().min(8).max(300).step(1).default(DEFAULTS.idleAnimationIntervalSec),
-  idleQuietMode: Schema.boolean().default(DEFAULTS.idleQuietMode),
   alwaysOnTop: Schema.boolean().default(DEFAULTS.alwaysOnTop),
   hideOnFullscreen: Schema.boolean().default(DEFAULTS.hideOnFullscreen),
   revealScheme: Schema.string().default(DEFAULTS.revealScheme),

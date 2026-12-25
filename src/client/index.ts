@@ -66,7 +66,6 @@ interface PetPanelConfig {
   trayEnabled: boolean;
   idleRandomAnimations: boolean;
   idleAnimationIntervalSec: number;
-  idleQuietMode: boolean;
   alwaysOnTop: boolean;
   hideOnFullscreen: boolean;
 }
@@ -126,9 +125,7 @@ const STRINGS = {
     automationSilentHint: '定时任务触发的会话不弹出打扰。',
     idle: '空闲动画',
     idleRandomAnimations: '空闲随机动作',
-    idleRandomAnimationsHint: '空闲时从素材库轮播轻松小动作。',
-    idleQuietMode: '安静空闲',
-    idleQuietModeHint: '只播待机呼吸，不随机插播。',
+    idleRandomAnimationsHint: '空闲时从素材库轮播轻松小动作；关闭后只循环待机动作。',
     idleInterval: '空闲动作间隔',
     idleIntervalHint: '单位秒，范围 8 到 300。',
     saved: '已保存',
@@ -180,9 +177,8 @@ const STRINGS = {
     automationSilentHint: 'Scheduled automation turns stay quiet.',
     idle: 'Idle animation',
     idleRandomAnimations: 'Random idle actions',
-    idleRandomAnimationsHint: 'Play light idle animations while nothing is running.',
-    idleQuietMode: 'Quiet idle',
-    idleQuietModeHint: 'Only play the breathing loop.',
+    idleRandomAnimationsHint:
+      'Play light idle animations while nothing is running; when off, only the idle action loops.',
     idleInterval: 'Idle action interval',
     idleIntervalHint: 'Seconds, from 8 to 300.',
     saved: 'Saved',
@@ -255,7 +251,6 @@ function asPanelConfig(raw: unknown): PetPanelConfig | null {
     trayEnabled: value.trayEnabled !== false,
     idleRandomAnimations: value.idleRandomAnimations !== false,
     idleAnimationIntervalSec: Number(value.idleAnimationIntervalSec) || 18,
-    idleQuietMode: value.idleQuietMode === true,
     alwaysOnTop: value.alwaysOnTop !== false,
     hideOnFullscreen: value.hideOnFullscreen !== false,
   };
@@ -999,18 +994,6 @@ function PetSettings(React: ReactApi) {
               (value) => void patchConfig({ idleRandomAnimations: value }),
             ),
             true,
-          ),
-          row(
-            [
-              h('div', { key: 'name', style: titleStyle }, t.idleQuietMode),
-              h('p', { key: 'detail', style: detailStyle }, t.idleQuietModeHint),
-            ],
-            toggle(
-              'idleQuietMode',
-              t.idleQuietMode,
-              config.idleQuietMode,
-              (value) => void patchConfig({ idleQuietMode: value }),
-            ),
           ),
           row(
             [

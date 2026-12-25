@@ -81,7 +81,7 @@ describe('createRouteHandler', () => {
     const seeded = await handle(
       `${ROUTE_PREFIX}/config`,
       'PUT',
-      JSON.stringify({ sizePx: 440, clickSoundEnabled: false, idleQuietMode: true, badgeAlign: 'left' }),
+      JSON.stringify({ sizePx: 440, clickSoundEnabled: false, idleRandomAnimations: false, badgeAlign: 'left' }),
     );
     assert.equal(seeded.status, 200);
     const patched = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ autoExpandCard: false }));
@@ -92,7 +92,7 @@ describe('createRouteHandler', () => {
         autoExpandCard: boolean;
         sizePx: number;
         clickSoundEnabled: boolean;
-        idleQuietMode: boolean;
+        idleRandomAnimations: boolean;
         badgeAlign: string;
       };
     };
@@ -100,7 +100,7 @@ describe('createRouteHandler', () => {
     assert.equal(afterPatch.config.autoExpandCard, false);
     assert.equal(afterPatch.config.sizePx, 440);
     assert.equal(afterPatch.config.clickSoundEnabled, false);
-    assert.equal(afterPatch.config.idleQuietMode, true);
+    assert.equal(afterPatch.config.idleRandomAnimations, false);
     assert.equal(afterPatch.config.badgeAlign, 'left');
     const liveAlign = await handle(`${ROUTE_PREFIX}/config`, 'PUT', JSON.stringify({ badgeAlign: 'center' }));
     assert.equal(liveAlign.status, 200);

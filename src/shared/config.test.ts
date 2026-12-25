@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   applyPetConfigPatch,
   defaultPetConfig,
+  migrateLegacyPetConfig,
   parsePetConfig,
   petConfigPatchSchema,
   type PetConfig,
@@ -16,10 +17,51 @@ describe('PetConfig', () => {
     assert.equal(defaults.notificationsEnabled, true);
     assert.equal(defaults.idleRandomAnimations, true);
     assert.equal(defaults.idleAnimationIntervalSec, 18);
-    assert.equal(defaults.idleQuietMode, false);
     assert.equal(defaults.alwaysOnTop, true);
     assert.equal(defaults.hideOnFullscreen, true);
     assert.equal(defaults.badgeAlign, 'right');
+  });
+
+  it('migrates the legacy idleQuietMode flag into idleRandomAnimations', () => {
+    // 旧版每次保存都写入完整配置；开启安静空闲的用户落盘为 true+true。
+    const legacyQuiet = parsePetConfig({ idleRandomAnimations: true, idleQuietMode: true });
+    assert.equal(legacyQuiet.ok, true);
+    if (legacyQuiet.ok) {
+      assert.equal(legacyQuiet.config.idleRandomAnimations, false);
+      assert.equal('idleQuietMode' in legacyQuiet.config, false);
+    }
+    const quietMissingRandom = parsePetConfig({ idleQuietMode: true });
+    assert.equal(quietMissingRandom.ok, true);
+    if (quietMissingRandom.ok) assert.equal(quietMissingRandom.config.idleRandomAnimations, false);
+    const loudMissingRandom = parsePetConfig({ idleQuietMode: false });
+    assert.equal(loudMissingRandom.ok, true);
+    if (loudMissingRandom.ok) assert.equal(loudMissingRandom.config.idleRandomAnimations, true);
+    const loudKeepsRandom = parsePetConfig({ idleRandomAnimations: true, idleQuietMode: false });
+    assert.equal(loudKeepsRandom.ok, true);
+    if (loudKeepsRandom.ok) assert.equal(loudKeepsRandom.config.idleRandomAnimations, true);
+    const quietOverridesRandom = parsePetConfig({ idleRandomAnimations: false, idleQuietMode: false });
+    assert.equal(quietOverridesRandom.ok, true);
+    if (quietOverridesRandom.ok) assert.equal(quietOverridesRandom.config.idleRandomAnimations, false);
+    const patched = applyPetConfigPatch(defaultPetConfig(), { idleQuietMode: true });
+    assert.equal(patched.ok, true);
+    if (patched.ok) assert.equal(patched.config.idleRandomAnimations, false);
+    const patchedKeepsRandom = applyPetConfigPatch(defaultPetConfig(), {
+      idleRandomAnimations: true,
+      idleQuietMode: false,
+    });
+    assert.equal(patchedKeepsRandom.ok, true);
+    if (patchedKeepsRandom.ok) assert.equal(patchedKeepsRandom.config.idleRandomAnimations, true);
+  });
+
+  it('keeps legacy idle migration idempotent and free of the idleQuietMode key', () => {
+    const legacy = { petName: '蓝毛小助手', idleRandomAnimations: true, idleQuietMode: true };
+    const once = migrateLegacyPetConfig(legacy);
+    assert.deepEqual(once, { petName: '蓝毛小助手', idleRandomAnimations: false });
+    assert.deepEqual(migrateLegacyPetConfig(once), once);
+    assert.deepEqual(migrateLegacyPetConfig(migrateLegacyPetConfig({})), {});
+    const current = parsePetConfig(defaultPetConfig());
+    assert.equal(current.ok, true);
+    if (current.ok) assert.equal(current.config.idleRandomAnimations, true);
   });
 
   it('defaults missing badgeAlign to right for older config files', () => {
@@ -57,7 +99,6 @@ describe('PetConfig', () => {
       confineToScreen: false,
       idleRandomAnimations: false,
       idleAnimationIntervalSec: 42,
-      idleQuietMode: true,
       alwaysOnTop: false,
       hideOnFullscreen: false,
       revealScheme: 'tensuu',
@@ -86,7 +127,6 @@ describe('PetConfig', () => {
       { confineToScreen: true },
       { idleRandomAnimations: true },
       { idleAnimationIntervalSec: 18 },
-      { idleQuietMode: false },
       { alwaysOnTop: true },
       { hideOnFullscreen: true },
       { revealScheme: 'dsh' },
