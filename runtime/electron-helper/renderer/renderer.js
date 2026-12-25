@@ -279,21 +279,31 @@
     return value === 'left' || value === 'center' || value === 'right' ? value : 'right';
   }
 
-  /** 把角标叠到气泡上方；气泡隐藏时改贴桌宠画面上沿，避免回到窗口顶边。 */
+  /** 动画画布与工作卡片同一水平框：宽 400，右缘对齐窗口右内边距。 */
+  function animationCanvasRect() {
+    const card = workCardEl.getBoundingClientRect();
+    if (card.width > 0) return card;
+    const width = Math.min(400, Math.max(0, window.innerWidth - 38));
+    const right = window.innerWidth - 24;
+    return { left: right - width, right, width, top: 0, bottom: 0, height: 0 };
+  }
+
+  /** 角标水平对齐整幅动画画布；竖直仍贴在气泡、角色和状态图标上方。 */
   function positionWorkflowBadges() {
     if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
-    const bubbleVisible = !bubbleWrapEl.classList.contains('hidden');
-    const anchorEl = bubbleVisible ? statusBubbleEl : petStageEl;
-    const anchor = anchorEl.getBoundingClientRect();
     const petBox = petVideoEl.getBoundingClientRect();
     const badges = workflowBadgesEl.getBoundingClientRect();
-    if (!(anchor.width > 0) || !(badges.width > 0)) return;
+    if (!(badges.width > 0)) return;
+    const canvas = animationCanvasRect();
     const align = badgeAlignOf();
     const gap = 9;
-    let left = anchor.right - badges.width;
-    if (align === 'left') left = anchor.left;
-    else if (align === 'center') left = anchor.left + anchor.width / 2 - badges.width / 2;
-    const clearTop = Math.min(anchor.top, petBox.top);
+    let left = canvas.right - badges.width;
+    if (align === 'left') left = canvas.left;
+    else if (align === 'center') left = canvas.left + canvas.width / 2 - badges.width / 2;
+    const bubbleRect = statusBubbleEl.getBoundingClientRect();
+    const bubbleVisible = !bubbleWrapEl.classList.contains('hidden') && bubbleRect.width > 0 && bubbleRect.height > 0;
+    const bubbleTop = bubbleVisible ? bubbleRect.top : petBox.top;
+    const clearTop = Math.min(bubbleTop, petBox.top);
     let top = clearTop - gap - badges.height;
     left = Math.max(8, Math.min(left, window.innerWidth - badges.width - 8));
     top = Math.max(8, top);
