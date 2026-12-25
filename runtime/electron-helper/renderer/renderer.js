@@ -253,6 +253,10 @@
     if (!workflowBadgesEl) return;
     const ws = state.workStatus || {};
     workflowBadgesEl.innerHTML = '';
+    if (cardOpen) {
+      workflowBadgesEl.classList.add('hidden');
+      return;
+    }
     let visible = 0;
     const flashing =
       Array.isArray(ws.roots) && ws.roots.some((item) => item.bucket === 'running' && item.state === 'error');

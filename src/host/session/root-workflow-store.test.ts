@@ -58,6 +58,23 @@ describe('RootWorkflowStore', () => {
     assert.equal(store.markRead('read'), true);
     assert.equal(store.snapshot().completedUnreadCount, 0);
   });
+
+  it('reverts subagent error flash after the flash window', async () => {
+    const store = new RootWorkflowStore({ settleMs: 10_000, flashMs: 25 });
+    store.openTurn('flash', 'flash', '闪示');
+    store.openTurn('flash', 'child', '闪示');
+    store.flashSubagentError('flash', '闪示');
+    const during = store.snapshot().roots.find((item) => item.sessionId === 'flash');
+    assert.equal(during?.bucket, 'running');
+    assert.equal(during?.state, 'error');
+    assert.equal(during?.task, '子任务异常，主会话仍在处理');
+    await new Promise((r) => setTimeout(r, 50));
+    const after = store.snapshot().roots.find((item) => item.sessionId === 'flash');
+    assert.equal(after?.bucket, 'running');
+    assert.equal(after?.state, 'working');
+    assert.equal(after?.task, null);
+    store.dispose();
+  });
 });
 
 describe('SessionTree', () => {

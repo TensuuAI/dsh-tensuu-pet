@@ -35,6 +35,7 @@ interface RootRecord {
   readonly subagentRuns: Set<string>;
   readonly inbox: Set<string>;
   flashUntilMs: number;
+  flashTimer: NodeJS.Timeout | null;
   updatedAtMs: number;
   settleTimer: NodeJS.Timeout | null;
   settling: boolean;
@@ -99,6 +100,7 @@ export class RootWorkflowStore {
     if (!root || !root.unread) return false;
     root.unread = false;
     if (!this.isLive(root) && !root.waiting && !root.settling) {
+      this.cancelFlash(root);
       this.roots.delete(sessionId);
     }
     this.recompute();
@@ -171,6 +173,7 @@ export class RootWorkflowStore {
       if (outcome === 'idle') {
         if (!this.isLive(root) && !root.waiting) {
           this.cancelSettle(root);
+          this.cancelFlash(root);
           this.roots.delete(rootId);
           this.recompute();
           this.onChange?.();
@@ -244,10 +247,17 @@ export class RootWorkflowStore {
   /** 子代理异常只做短暂视觉提示，不进入异常未读。 */
   flashSubagentError(rootId: string, title?: string | null): void {
     const root = this.ensure(rootId, title);
+    this.cancelFlash(root);
     root.flashUntilMs = this.nowMs() + this.flashMs;
     root.transient = 'error';
     root.task = '子任务异常，主会话仍在处理';
     this.noteActivity(root, 'error', root.task);
+    const timer = setTimeout(() => {
+      root.flashTimer = null;
+      this.endFlash(root.sessionId);
+    }, this.flashMs);
+    timer.unref?.();
+    root.flashTimer = timer;
   }
 
   /** 刷新根会话活动时间，避免看门狗误回收。 */
@@ -277,7 +287,10 @@ export class RootWorkflowStore {
     }
     for (const sessionId of expired) {
       const root = this.roots.get(sessionId);
-      if (root) this.cancelSettle(root);
+      if (root) {
+        this.cancelSettle(root);
+        this.cancelFlash(root);
+      }
       this.roots.delete(sessionId);
     }
     if (expired.length > 0) {
@@ -289,7 +302,10 @@ export class RootWorkflowStore {
 
   /** 释放全部定时器。 */
   dispose(): void {
-    for (const root of this.roots.values()) this.cancelSettle(root);
+    for (const root of this.roots.values()) {
+      this.cancelSettle(root);
+      this.cancelFlash(root);
+    }
     this.roots.clear();
   }
 
@@ -319,6 +335,7 @@ export class RootWorkflowStore {
       subagentRuns: new Set(),
       inbox: new Set(),
       flashUntilMs: 0,
+      flashTimer: null,
       updatedAtMs: this.nowMs(),
       settleTimer: null,
       settling: false,
@@ -390,6 +407,7 @@ export class RootWorkflowStore {
     }
     if (!root.unread) {
       this.cancelSettle(root);
+      this.cancelFlash(root);
       this.roots.delete(root.sessionId);
     }
     this.recompute();
@@ -418,6 +436,7 @@ export class RootWorkflowStore {
       return;
     }
     if (!root.outcome) {
+      this.cancelFlash(root);
       this.roots.delete(rootId);
       this.recompute();
       this.onChange?.();
@@ -443,6 +462,7 @@ export class RootWorkflowStore {
     }
     if (viewed) {
       root.unread = false;
+      this.cancelFlash(root);
       this.roots.delete(rootId);
       this.recompute();
       this.onChange?.();
@@ -455,6 +475,26 @@ export class RootWorkflowStore {
       root.settleTimer = null;
     }
     root.settling = false;
+  }
+
+  private cancelFlash(root: RootRecord): void {
+    if (root.flashTimer) {
+      clearTimeout(root.flashTimer);
+      root.flashTimer = null;
+    }
+  }
+
+  /** 闪示到期后恢复处理中外观，并清掉短暂异常文案。 */
+  private endFlash(rootId: string): void {
+    const root = this.roots.get(rootId);
+    if (!root) return;
+    root.flashUntilMs = 0;
+    if (root.task === '子任务异常，主会话仍在处理') root.task = null;
+    if (root.transient === 'error' && this.bucketOf(root) === 'running') {
+      root.transient = this.isLive(root) || root.rootTurnOpen ? 'working' : 'thinking';
+    }
+    this.recompute();
+    this.onChange?.();
   }
 
   private bump(root: RootRecord): void {

@@ -216,8 +216,12 @@
         const wrap = el('div', 'workflow-group');
         wrap.appendChild(el('div', 'workflow-group-title', `${items.length} ${group.label}`));
         for (const item of items) {
-          const btn = el('button', 'workflow-root-btn', item.sessionTitle || item.sessionId);
+          const btn = el('button', 'workflow-root-btn');
           btn.type = 'button';
+          btn.appendChild(el('span', 'workflow-root-title', item.sessionTitle || item.sessionId));
+          if (item.bucket === 'running' && item.state === 'error' && item.task) {
+            btn.appendChild(el('span', 'workflow-root-task', item.task));
+          }
           btn.addEventListener('click', () => this.callbacks.onFocusSession(item.sessionId));
           wrap.appendChild(btn);
         }

@@ -214,6 +214,11 @@ describe('SessionWatch & ToolDetail', () => {
     assert.equal(h.workflow.snapshot().errorUnreadCount, 0);
     assert.equal(h.workflow.snapshot().state, 'error');
     assert.equal(h.notified.filter((item) => item.kind === 'error' || item.kind === 'done').length, 0);
+    await new Promise((r) => setTimeout(r, 50));
+    const after = h.workflow.snapshot().roots.find((item) => item.sessionId === 'flash');
+    assert.equal(after?.bucket, 'running');
+    assert.notEqual(after?.state, 'error');
+    assert.equal(h.workflow.snapshot().errorUnreadCount, 0);
   });
 
   it('ignores scheduled automation sessions', () => {
