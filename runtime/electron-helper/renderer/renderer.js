@@ -89,10 +89,11 @@
     if (!name) return;
     oneShotAnimation = oneShot;
     const sameLoop = currentAnimation === name && !oneShot;
-    if (sameLoop && !petVideoEl.paused && !petVideoEl.ended) return;
-    currentAnimation = name;
-    petVideoEl.loop = !oneShot;
-    if (!sameLoop) {
+    if (sameLoop) {
+      if (!petVideoEl.paused && !petVideoEl.ended) return;
+    } else {
+      currentAnimation = name;
+      petVideoEl.loop = !oneShot;
       petVideoEl.src = `${API}/assets/webm/${encodeURIComponent(name)}.webm`;
     }
     petVideoEl.play().catch(() => {
@@ -103,6 +104,25 @@
   /** 拖拽素材悬停段脚底相对待机大约上移 32 源像素；按当前显示宽度换成 CSS 下移量。 */
   const DRAG_FOOT_ALIGN_SOURCE_PX = 32;
   const DRAG_SOURCE_WIDTH_PX = 640;
+
+  /** 驻留与单次让位的决策集中在动画状态机；此处只做接线、DOM 与视频播放。 */
+  const animationState = window.TensuuAnimationStateMachine.createAnimationStateMachine({
+    dwellMs: window.TensuuAnimationStateMachine.ANIMATION_DWELL_MS,
+    onDwellAdvance: (visual) => {
+      if (!dragging) applyAnimationVisual(visual);
+    },
+  });
+
+  function applyAnimationVisual(visual) {
+    if (dragging) {
+      playAnimation(picker.forDrag(), false);
+      syncDragAlign();
+      return;
+    }
+    syncDragAlign();
+    if (!visual || visual.mode === 'oneshot') return;
+    playAnimation(picker.forWorkState(visual.workState), false);
+  }
 
   function currentSizePx() {
     const cfg = state.config || {};
@@ -127,27 +147,26 @@
       return;
     }
     syncDragAlign();
-    if (oneShotAnimation) return;
-    const desired = picker.forWorkState(state.workStatus?.state || null);
-    playAnimation(desired, false);
+    applyAnimationVisual(animationState.requestWorkState(state.workStatus?.state || null));
   }
 
   petVideoEl.addEventListener('ended', () => {
-    if (oneShotAnimation) {
-      oneShotAnimation = false;
-      syncAnimation();
+    if (!oneShotAnimation) {
+      // 循环视频偶发 ended 时立刻续播，避免工作状态卡在最后一帧。
+      if (petVideoEl.loop) {
+        petVideoEl.play().catch(() => {
+          /* 忽略自动播放竞争 */
+        });
+      }
       return;
     }
-    // 循环视频偶发 ended 时立刻续播，避免工作状态卡在最后一帧。
-    if (petVideoEl.loop) {
-      petVideoEl.play().catch(() => {
-        /* 忽略自动播放竞争 */
-      });
-    }
+    animationState.endOneShot();
+    syncAnimation();
   });
 
   petVideoEl.addEventListener('error', () => {
     currentAnimation = '';
+    animationState.handleVideoInvalid();
     syncAnimation();
   });
 
@@ -161,7 +180,8 @@
       () => {
         if (!state.config?.idleRandomAnimations) return;
         if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
-        if (oneShotAnimation) return;
+        if (animationState.isOneShotActive()) return;
+        animationState.startOneShot('idle');
         playAnimation(picker.pickRandomIdle(), true);
       },
       Math.max(8, Number(state.config?.idleAnimationIntervalSec) || 18) * 1000,
@@ -540,6 +560,8 @@
     closeMenu();
     dragging = true;
     dragMoved = false;
+    animationState.cancelDwell();
+    animationState.cancelOneShot();
     dragStartScreenX = event.screenX;
     dragStartScreenY = event.screenY;
     petStageEl.setPointerCapture(event.pointerId);
@@ -572,6 +594,7 @@
         clickAudio.currentTime = 0;
         clickAudio.play().catch(() => {});
       }
+      animationState.startOneShot('click');
       playAnimation(picker.forClick(), true);
       if (state.pendingQueue.length > 0) {
         cardOpen = !cardOpen;
