@@ -207,6 +207,10 @@
     if (!bubbleWrapEl.classList.contains('hidden')) collect(statusBubbleEl);
     if (cardOpen) collect(workCardEl);
     if (menuOpen) collect(contextMenuEl);
+    // 面板打开时整窗接收点击，才能感知点外部并收起（穿透时渲染层收不到事件）。
+    if (cardOpen || menuOpen) {
+      rects.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
+    }
     bridge.setInteractiveRects(rects, dragging);
   }
 
@@ -596,15 +600,29 @@
       }
       animationState.startOneShot('click');
       playAnimation(picker.forClick(), true);
-      if (state.pendingQueue.length > 0) {
-        cardOpen = !cardOpen;
+      if (cardOpen) {
+        cardOpen = false;
+      } else if (state.pendingQueue.length > 0) {
+        cardOpen = true;
       }
     }
     renderAll();
   });
 
   document.addEventListener('pointerdown', (event) => {
-    if (menuOpen && !contextMenuEl.contains(event.target)) {
+    const target = event.target;
+    // 卡片与这些控件各自处理点击，避免与桌宠 pointerup 的开合切换及菜单项动作互相打架。
+    const keepCard =
+      workCardEl.contains(target) ||
+      petStageEl.contains(target) ||
+      bubbleWrapEl.contains(target) ||
+      (workflowBadgesEl && workflowBadgesEl.contains(target)) ||
+      contextMenuEl.contains(target);
+    if (!keepCard && cardOpen) {
+      cardOpen = false;
+      renderAll();
+    }
+    if (menuOpen && !contextMenuEl.contains(target)) {
       closeMenu();
     }
   });
