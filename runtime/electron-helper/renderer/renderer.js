@@ -101,9 +101,9 @@
     });
   }
 
-  /** 拖拽素材悬停段脚底相对待机大约上移 32 源像素；按当前显示宽度换成 CSS 下移量。 */
-  const DRAG_FOOT_ALIGN_SOURCE_PX = 32;
-  const DRAG_SOURCE_WIDTH_PX = 640;
+  /** 拖拽素材悬停段脚底相对待机大约上移 32 源像素（640 源宽）；这一差值用作默认脚底基线的抬升量。 */
+  const FOOT_LIFT_SOURCE_PX = 32;
+  const FOOT_LIFT_SOURCE_WIDTH_PX = 640;
 
   /** 驻留与单次让位的决策集中在动画状态机；此处只做接线、DOM 与视频播放。 */
   const animationState = window.TensuuAnimationStateMachine.createAnimationStateMachine({
@@ -129,6 +129,11 @@
     return Math.min(640, Math.max(180, Number(cfg.sizePx) || 340));
   }
 
+  /** 把悬空素材的脚底抬升量按当前显示宽度换算为 CSS 像素。 */
+  function footLiftPxFor(sizePx) {
+    return Math.round((FOOT_LIFT_SOURCE_PX * sizePx) / FOOT_LIFT_SOURCE_WIDTH_PX);
+  }
+
   function syncDragAlign() {
     const align = dragging && dragMoved;
     petVideoEl.classList.toggle('is-drag-aligned', align);
@@ -136,8 +141,7 @@
       petVideoEl.style.removeProperty('--drag-align-y');
       return;
     }
-    const offsetPx = Math.round((DRAG_FOOT_ALIGN_SOURCE_PX * currentSizePx()) / DRAG_SOURCE_WIDTH_PX);
-    petVideoEl.style.setProperty('--drag-align-y', `${offsetPx}px`);
+    petVideoEl.style.setProperty('--drag-align-y', `${footLiftPxFor(currentSizePx())}px`);
   }
 
   function syncAnimation() {
@@ -262,6 +266,7 @@
   function renderConfigVisuals() {
     const sizePx = currentSizePx();
     const scale = sizePx / 340;
+    document.documentElement.style.setProperty('--foot-lift-y', `${footLiftPxFor(sizePx)}px`);
     petStageEl.classList.remove('size-small', 'size-medium', 'size-large');
     petStageEl.classList.add(sizeClassOf(sizePx));
     petStageEl.style.setProperty('--video-width', `${sizePx}px`);
@@ -608,6 +613,16 @@
     }
     renderAll();
   });
+
+  function resetDragWithoutClick() {
+    if (!dragging) return;
+    dragging = false;
+    dragMoved = false;
+    renderAll();
+  }
+
+  petStageEl.addEventListener('pointercancel', resetDragWithoutClick);
+  petStageEl.addEventListener('lostpointercapture', resetDragWithoutClick);
 
   document.addEventListener('pointerdown', (event) => {
     const target = event.target;

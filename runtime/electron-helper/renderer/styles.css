@@ -37,7 +37,7 @@ body {
 /* ===== 悬浮工作交互卡片 ===== */
 .work-card {
   width: 400px;
-  max-height: min(520px, calc(100vh - 220px));
+  max-height: min(520px, calc(100vh - 220px - var(--foot-lift-y, 0px)));
   display: flex;
   flex-direction: column;
   background: rgba(18, 22, 31, 0.94);
@@ -581,6 +581,7 @@ body {
   cursor: grab;
   outline: none;
   overflow: visible;
+  margin-bottom: var(--foot-lift-y, 0px);
   margin-right: 48px;
   transition:
     width 160ms ease,
@@ -623,7 +624,7 @@ body {
   filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.34));
 }
 
-/* 拖拽素材会把人物抬离地面；固定下移，让悬停时的脚底回到待机水平线。 */
+/* 悬空素材的脚底比待机高一个抬升量；下移同一数值，让悬停脚底回到已抬升的默认基线。 */
 .pet-video.is-drag-aligned {
   transform: translateX(-50%) translateY(var(--drag-align-y, 0px));
 }
