@@ -1,7 +1,10 @@
 /**
- * 悬浮工作交互卡片视图：支持多会话队列切换、单选/多选/自定义回答、`plan-review` 详情与工具权限直批。
+ * 悬浮工作交互卡片视图：支持多会话队列切换、同会话多待办切换、单选/多选/自定义回答、
+ * `plan-review` 详情与工具权限直批。
  *
  * 提交格式严格遵守 DSH `AskUserQuestionAnswer` (`{ answers: [{ id, selected, custom? }] }`)。
+ * 顶部标签按 `sessionId` 聚合，避免同会话多条待办渲染成多个同名标签；分组与标签文案抽为纯函数，
+ * 浏览器经 `window.TensuuWorkCardView` 使用类，Node 经 `require` 直接取得纯模型用于测试。
  * @module @tensuuai/dsh-tensuu-pet/electron-helper/renderer/card-view
  */
 (function attachCardView(globalScope) {
@@ -33,11 +36,72 @@
     return display?.zh || display?.['zh-CN'] || display?.en || q.detail || '';
   }
 
+  /**
+   * 按 `sessionId` 聚合待办，保持会话首次出现顺序与组内队列顺序。
+   *
+   * @param items - 待处理队列快照，已按入队时间升序。
+   * @returns 分组数组；各组 `items` 之和等于输入长度。
+   */
+  function groupInteractionsBySession(items) {
+    const groups = [];
+    const bySession = new Map();
+    for (const item of items) {
+      const title = item.sessionTitle?.trim() ? item.sessionTitle : null;
+      let group = bySession.get(item.sessionId);
+      if (!group) {
+        group = { sessionId: item.sessionId, sessionTitle: title, items: [] };
+        bySession.set(item.sessionId, group);
+        groups.push(group);
+      } else if (title) {
+        group.sessionTitle = title;
+      }
+      group.items.push(item);
+    }
+    return groups;
+  }
+
+  /** 会话类型标签：全为提问或全为审批时取该类，混合时写待办。 */
+  function sessionKindLabel(group) {
+    const kinds = new Set(group.items.map((item) => item.kind));
+    if (kinds.size > 1) return '待办';
+    return group.items[0]?.kind === 'approval' ? '审批' : '提问';
+  }
+
+  /**
+   * 生成顶部会话标签文案：`[序号] 类型 · 标题`，多条待办时插入条数。
+   *
+   * @param group - `groupInteractionsBySession` 产出的一个会话分组。
+   * @param index - 会话在分组数组中的下标，用于序号与空标题回退。
+   */
+  function sessionTabLabel(group, index) {
+    const title = (group.sessionTitle || '').trim() || `会话 ${index + 1}`;
+    const pieces = [`[${index + 1}] ${sessionKindLabel(group)}`];
+    if (group.items.length > 1) pieces.push(`${group.items.length} 项`);
+    pieces.push(title);
+    return pieces.join(' · ');
+  }
+
+  /** 会话内待办切换按钮文案：审批取工具名，提问取 header/题干，补答加标识。 */
+  function interactionSwitchLabel(item) {
+    if (item.kind === 'approval') return item.toolName || '审批';
+    const first = item.questions[0];
+    const text = first?.header || first?.question || '';
+    if (item.mode === 'continued') return text ? `补答 · ${text}` : '补答';
+    return text || '提问';
+  }
+
+  const cardModel = {
+    groupInteractionsBySession,
+    interactionSwitchLabel,
+    sessionTabLabel,
+  };
+
   class WorkCardView {
     constructor(container, callbacks) {
       this.container = container;
       this.callbacks = callbacks;
       this.selectedId = null;
+      this.lastSessionId = null;
       this.drafts = new Map();
       this.heldIds = new Set();
       this.submitting = false;
@@ -78,42 +142,87 @@
       this.callbacks.onHoldTimeout(item.id);
     }
 
+    captureFocusedSwitcher() {
+      const active = document.activeElement;
+      if (!active || !this.container.contains(active) || !active.matches?.('button[data-session-id]')) return null;
+      return {
+        sessionId: active.dataset.sessionId,
+        interactionId: active.dataset.interactionId ?? null,
+      };
+    }
+
+    restoreFocusedSwitcher(target) {
+      if (!target) return;
+      const match = [...this.container.querySelectorAll('button[data-session-id]')].find(
+        (button) =>
+          button.dataset.sessionId === target.sessionId &&
+          (button.dataset.interactionId ?? null) === target.interactionId,
+      );
+      match?.focus({ preventScroll: true });
+    }
+
     render(state) {
+      const focusedSwitcher = this.captureFocusedSwitcher();
       const items = Array.isArray(state.pendingQueue) ? state.pendingQueue : [];
       this.pruneDrafts(items);
       this.container.innerHTML = '';
 
       if (items.length === 0) {
+        this.lastSessionId = null;
         this.renderIdleCard(state.workStatus);
+        this.restoreFocusedSwitcher(focusedSwitcher);
         return;
       }
 
+      const groups = groupInteractionsBySession(items);
       let current = items.find((item) => item.id === this.selectedId);
       if (!current) {
-        current = items[0];
+        // 当前条目提交后同会话仍有待办时留在该会话，否则回到第一组第一条。
+        const preferred = this.lastSessionId ? items.find((item) => item.sessionId === this.lastSessionId) : undefined;
+        current = preferred || items[0];
         this.selectedId = current.id;
       }
+      this.lastSessionId = current.sessionId;
+      const currentGroup = groups.find((group) => group.sessionId === current.sessionId);
 
-      // 多会话队列切换条
-      if (items.length > 1) {
+      // 顶部按会话聚合的切换条：仅会话数大于 1 时出现
+      if (groups.length > 1) {
         const tabs = el('div', 'card-tabs');
-        items.forEach((item, index) => {
-          const prefix = item.kind === 'approval' ? '审批' : '提问';
-          const title = item.sessionTitle || `会话 ${index + 1}`;
-          const btn = el(
-            'button',
-            `card-tab${item.id === current.id ? ' active' : ''}`,
-            `[${index + 1}] ${prefix} · ${title}`,
-          );
+        groups.forEach((group, index) => {
+          const active = group.sessionId === current.sessionId;
+          const btn = el('button', `card-tab${active ? ' active' : ''}`, sessionTabLabel(group, index));
           btn.type = 'button';
+          btn.setAttribute('aria-pressed', String(active));
+          btn.dataset.sessionId = group.sessionId;
           btn.addEventListener('click', () => {
-            this.selectedId = item.id;
+            if (current.sessionId === group.sessionId) return;
+            this.selectedId = group.items[0].id;
             this.errorMessage = '';
             this.render(state);
           });
           tabs.appendChild(btn);
         });
         this.container.appendChild(tabs);
+      }
+
+      // 同会话多条待办时，会话内切换行；单会话不显示上方会话栏只留此切换行
+      if (currentGroup && currentGroup.items.length > 1) {
+        const switcher = el('div', 'card-tabs');
+        currentGroup.items.forEach((item) => {
+          const active = item.id === current.id;
+          const btn = el('button', `card-tab${active ? ' active' : ''}`, interactionSwitchLabel(item));
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed', String(active));
+          btn.dataset.sessionId = currentGroup.sessionId;
+          btn.dataset.interactionId = item.id;
+          btn.addEventListener('click', () => {
+            this.selectedId = item.id;
+            this.errorMessage = '';
+            this.render(state);
+          });
+          switcher.appendChild(btn);
+        });
+        this.container.appendChild(switcher);
       }
 
       // 卡片顶栏
@@ -154,6 +263,7 @@
       } else {
         this.renderQuestionBody(current, state);
       }
+      this.restoreFocusedSwitcher(focusedSwitcher);
     }
 
     renderIdleCard(workStatus) {
@@ -405,5 +515,6 @@
     }
   }
 
-  globalScope.TensuuWorkCardView = WorkCardView;
-})(window);
+  if (typeof module === 'object' && module.exports) module.exports = cardModel;
+  if (globalScope) globalScope.TensuuWorkCardView = WorkCardView;
+})(typeof window === 'undefined' ? null : window);
