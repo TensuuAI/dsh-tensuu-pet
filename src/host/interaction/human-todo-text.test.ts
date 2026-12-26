@@ -18,6 +18,30 @@ function question(partial: Partial<PendingQuestionItem> & Pick<PendingQuestionIt
   };
 }
 
+function approvalBubble(options: {
+  question: string;
+  header?: string;
+  display?: { question: { en: string; [locale: string]: string } };
+}): string {
+  return humanTodoBubbleText(
+    question({
+      questions: [
+        {
+          id: 'q1',
+          question: options.question,
+          ...(options.header ? { header: options.header } : {}),
+          intent: {
+            kind: 'approval',
+            approve: '允许',
+            reject: '拒绝',
+            ...(options.display ? { display: options.display } : {}),
+          },
+        },
+      ],
+    }),
+  );
+}
+
 describe('human todo bubble text', () => {
   it('labels approval, plan-review, high-risk confirm, and continued questions', () => {
     const approval: PendingApprovalItem = {
@@ -58,6 +82,42 @@ describe('human todo bubble text', () => {
       humanTodoBubbleText(question({ mode: 'continued', questions: [{ id: 'q1', question: '还要继续吗？' }] })),
       '待补答：还要继续吗？',
     );
+  });
+
+  it('prefers approval display Chinese text and falls back to question then header', () => {
+    assert.equal(
+      approvalBubble({
+        question: '原始问题',
+        header: '原始标题',
+        display: { question: { zh: '中文提示', 'zh-CN': '简体提示', en: 'English prompt' } },
+      }),
+      '高风险确认：中文提示',
+    );
+    assert.equal(
+      approvalBubble({
+        question: '原始问题',
+        header: '原始标题',
+        display: { question: { 'zh-CN': '简体提示', en: 'English prompt' } },
+      }),
+      '高风险确认：简体提示',
+    );
+    assert.equal(
+      approvalBubble({
+        question: '原始问题',
+        header: '原始标题',
+        display: { question: { en: 'English prompt' } },
+      }),
+      '高风险确认：English prompt',
+    );
+    assert.equal(
+      approvalBubble({
+        question: '原始问题',
+        header: '原始标题',
+        display: { question: { en: '   ' } },
+      }),
+      '高风险确认：原始问题',
+    );
+    assert.equal(approvalBubble({ question: '   ', header: '原始标题' }), '高风险确认：原始标题');
   });
 
   it('picks the latest pending interaction', () => {

@@ -22,6 +22,7 @@ import type {
   HostUserQuestionsService,
 } from '../context.ts';
 import { resolveHostService } from '../context.ts';
+import { planReviewDesktopQuestions, restoreAnswerLabels } from './plan-review-desktop-copy.ts';
 import type { InteractionQueue } from './queue.ts';
 
 /** 提问桥接依赖。 */
@@ -115,8 +116,19 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
           rejectDesktop = reject;
         });
 
+        // Cordis waterfall 的 next() 复用同一请求对象且不接收参数：只能在调用前就地
+        // 把 request.signal 换成原 signal 与 relay 的合成 signal，桌宠先答时 abort relay，
+        // 让已读入 request.signal 的 DSH 网关与网页端卡片按同一语义收敛。
+        // 本桥自身的 abort 监听、cleanup 与拒绝理由仍绑定原 signal，relay.abort 不会误伤桌宠等待。
+        const originalSignal = request.signal;
+        let relayController: AbortController | null = null;
+        if (originalSignal !== undefined) {
+          relayController = new AbortController();
+          request.signal = AbortSignal.any([originalSignal, relayController.signal]);
+        }
+
         const cleanup = (): void => {
-          request.signal?.removeEventListener('abort', onAbort);
+          originalSignal?.removeEventListener('abort', onAbort);
           queue.remove(id);
         };
 
@@ -124,11 +136,12 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
           if (settled) return;
           settled = true;
           cleanup();
-          rejectDesktop(request.signal?.reason ?? new Error('ask_user_question aborted'));
+          rejectDesktop(originalSignal?.reason ?? new Error('ask_user_question aborted'));
         };
 
-        request.signal?.addEventListener('abort', onAbort, { once: true });
+        originalSignal?.addEventListener('abort', onAbort, { once: true });
 
+        const displayCopy = planReviewDesktopQuestions(request.questions);
         const hostUserQuestions = resolveHostService<HostUserQuestionsService>(ctx, 'userQuestions');
         const item = queue.enqueueQuestion({
           id,
@@ -138,14 +151,17 @@ export function registerQuestionsBridge(deps: QuestionsBridgeDeps): QuestionsBri
           mode: 'foreground',
           timeoutId: timeoutId ? String(timeoutId) : null,
           createdAtMs: nowMs(),
-          questions: request.questions,
-          onSubmit: (answer): InteractionSubmitResult => {
+          questions: displayCopy.questions,
+          onSubmit: (submitted): InteractionSubmitResult => {
             if (settled) {
               return { ok: false, error: { code: 'already-settled', message: '该提问已在别处完成作答' } };
             }
             settled = true;
             cleanup();
+            const answer = restoreAnswerLabels(displayCopy, submitted);
             resolveDesktop(answer);
+            // 必须在 resolveDesktop 之后 abort：先取消会让竞速先取到 downstream 的 reject。
+            relayController?.abort();
             return { ok: true, id };
           },
           onHoldTimeout:
