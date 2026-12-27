@@ -11,6 +11,7 @@ import type { HostContext, HostSessionLike } from '../context.ts';
 import { resolveHostService } from '../context.ts';
 import type { InteractionQueue } from '../interaction/queue.ts';
 import type { QuestionsBridge } from '../interaction/questions-bridge.ts';
+import type { RootSessionRef } from '../interaction/pending-roots.ts';
 import {
   extractAssistantReplyText,
   isPendingQuestionToolResult,
@@ -39,6 +40,8 @@ export interface SessionWatchDeps {
 export interface SessionWatchHandle {
   /** 会话或其子代理位于未解除的定时静默回合内时为真。 */
   readonly isSilentSession: (sessionId: string) => boolean;
+  /** 解析会话所属的可见根会话及其可读标题。 */
+  readonly resolveRoot: (sessionId: string) => RootSessionRef;
 }
 
 /** 提取工具事件上的 callId。 */
@@ -319,6 +322,11 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
 
   // 定时回合静默状态唯一存在于 silentRoots，句柄经闭包实时读取，不维护第二份集合。
   const isSilentSession = (sessionId: string): boolean => silentRoots.has(tree.resolveRootId(sessionId));
+  const resolveRoot = (sessionId: string): RootSessionRef => {
+    const rootId = tree.resolveRootId(sessionId);
+    const title = tree.get(rootId)?.title ?? queue.sessionTitleOf(rootId) ?? null;
+    return { sessionId: rootId, title };
+  };
 
   const handleSubagentStart = (payload: unknown): void => {
     const record = asRecord(payload);
@@ -432,7 +440,7 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
     };
   }, 'tensuu-pet: session watch');
 
-  return { isSilentSession };
+  return { isSilentSession, resolveRoot };
 }
 /** 把宽限结束事件映射为系统通知帧。 */
 export function settledEventToNotify(event: RootSettledEvent, id: string): NotifyFrame | null {

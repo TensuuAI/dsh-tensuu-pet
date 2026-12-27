@@ -49,6 +49,7 @@ export class StateHub {
   declare private notifyLeaf: StateLeaf<DesktopNotificationPayload | null>;
   declare private focusSessionLeaf: StateLeaf<FocusSessionSignal | null>;
   declare private readonly waiters: Set<PollWaiter>;
+  declare private flushScheduled: boolean;
   declare private disposed: boolean;
 
   constructor(initialConfig: PetConfig) {
@@ -62,6 +63,7 @@ export class StateHub {
     this.notifyLeaf = { counter: 0, data: null };
     this.focusSessionLeaf = { counter: 0, data: null };
     this.waiters = new Set();
+    this.flushScheduled = false;
     this.disposed = false;
   }
 
@@ -82,7 +84,7 @@ export class StateHub {
   /** 发布新配置。 */
   publishConfig(config: PetConfig): void {
     this.configLeaf = { counter: this.bump(), data: config };
-    this.flushWaiters();
+    this.scheduleFlush();
   }
 
   /** 发布工作状态快照（内容未变时不递增版本号）。 */
@@ -102,25 +104,25 @@ export class StateHub {
       return;
     }
     this.workStatusLeaf = { counter: this.bump(), data: next };
-    this.flushWaiters();
+    this.scheduleFlush();
   }
 
   /** 发布多会话待处理队列。 */
   publishPendingQueue(items: readonly PendingInteraction[]): void {
     this.pendingQueueLeaf = { counter: this.bump(), data: items };
-    this.flushWaiters();
+    this.scheduleFlush();
   }
 
   /** 发布一条系统通知。 */
   publishNotify(notification: DesktopNotificationPayload): void {
     this.notifyLeaf = { counter: this.bump(), data: notification };
-    this.flushWaiters();
+    this.scheduleFlush();
   }
 
   /** 发布跳转指定 DSH 会话的请求。 */
   publishFocusSession(sessionId: string, nowMs = Date.now()): void {
     this.focusSessionLeaf = { counter: this.bump(), data: { sessionId, requestedAtMs: nowMs } };
-    this.flushWaiters();
+    this.scheduleFlush();
   }
 
   /**
@@ -171,6 +173,16 @@ export class StateHub {
   private bump(): number {
     this.version += 1;
     return this.version;
+  }
+
+  /** 同一同步流程内的多次发布合并到微任务末尾唤醒，避免长轮询拿到跨 section 的中间态。 */
+  private scheduleFlush(): void {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      if (!this.disposed) this.flushWaiters();
+    });
   }
 
   private flushWaiters(): void {

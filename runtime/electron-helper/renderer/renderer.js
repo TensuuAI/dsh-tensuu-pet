@@ -69,15 +69,6 @@
   let seenNotifyCounter = -1;
   let seenInteractionIds = new Set();
 
-  const STATE_DEFAULT_TEXT = {
-    thinking: '思考中…',
-    working: '执行工具中…',
-    result: '整理结果…',
-    waiting: '等你确认',
-    success: '任务完成',
-    error: '运行出错',
-  };
-
   function sizeClassOf(sizePx) {
     const px = Number(sizePx) || 340;
     if (px <= 280) return 'size-small';
@@ -235,19 +226,24 @@
     return { ok: res.ok, status: res.status, data: json };
   }
 
+  function closeCard() {
+    cardOpen = false;
+    renderAll();
+  }
+
+  function focusSession(sessionId) {
+    void apiJson('/focus-session', 'POST', { sessionId });
+    if (cardOpen) closeCard();
+  }
+
   const cardView = new window.TensuuWorkCardView(workCardEl, {
-    onClose: () => {
-      cardOpen = false;
-      renderAll();
-    },
+    onClose: closeCard,
     onRerender: () => renderAll(),
     onRequestKeyboardFocus: () => bridge.requestKeyboardFocus(),
     onHoldTimeout: (interactionId) => {
       void apiJson(`/interactions/${encodeURIComponent(interactionId)}/hold`, 'POST');
     },
-    onFocusSession: (sessionId) => {
-      void apiJson('/focus-session', 'POST', { sessionId });
-    },
+    onFocusSession: focusSession,
     onRevealHost: () => {
       void apiJson('/reveal', 'POST');
     },
@@ -275,34 +271,20 @@
     syncDragAlign();
   }
 
-  const WORKFLOW_BADGE_ROWS = [
-    { key: 'waitingCount', bucket: 'waiting', label: '待处理' },
-    { key: 'completedUnreadCount', bucket: 'completed_unread', label: '已完成' },
-    { key: 'errorUnreadCount', bucket: 'error_unread', label: '有异常' },
-    { key: 'runningCount', bucket: 'running', label: '处理中' },
-  ];
-
-  function renderWorkflowBadges() {
+  function renderWorkflowBadges(rows) {
     if (!workflowBadgesEl) return;
-    const ws = state.workStatus || {};
     workflowBadgesEl.innerHTML = '';
     if (cardOpen) {
       workflowBadgesEl.classList.add('hidden');
       return;
     }
-    let visible = 0;
-    const flashing =
-      Array.isArray(ws.roots) && ws.roots.some((item) => item.bucket === 'running' && item.state === 'error');
-    for (const row of WORKFLOW_BADGE_ROWS) {
-      const count = Number(ws[row.key]) || 0;
-      if (count <= 0) continue;
-      visible += 1;
+    for (const row of rows) {
       const item = document.createElement('div');
-      item.className = `workflow-badge-row ${row.bucket}${row.bucket === 'running' && flashing ? ' flash-error' : ''}`;
-      item.textContent = `${count} ${row.label}`;
+      item.className = `workflow-badge-row ${row.bucket}${row.flashError ? ' flash-error' : ''}`;
+      item.textContent = row.text;
       workflowBadgesEl.appendChild(item);
     }
-    workflowBadgesEl.classList.toggle('hidden', visible === 0);
+    workflowBadgesEl.classList.toggle('hidden', rows.length === 0);
     positionWorkflowBadges();
   }
 
@@ -373,19 +355,11 @@
   }
 
   function renderBubbleAndBadges() {
-    const count = state.pendingQueue.length;
-    const ws = state.workStatus || {};
-    const activeState = ws.state;
-    const bucketTotal =
-      (Number(ws.waitingCount) || 0) +
-      (Number(ws.runningCount) || 0) +
-      (Number(ws.errorUnreadCount) || 0) +
-      (Number(ws.completedUnreadCount) || 0);
-    const showBubble = count > 0 || Boolean(activeState) || bucketTotal > 0;
+    const view = window.TensuuStatusView.statusViewOf(state);
 
-    renderWorkflowBadges();
+    renderWorkflowBadges(view.badges);
 
-    if (!showBubble) {
+    if (!view.showBubble) {
       bubbleWrapEl.classList.add('hidden');
       bubbleWrapEl.style.transform = '';
       attentionRingEl.classList.add('hidden');
@@ -394,23 +368,12 @@
     }
 
     bubbleWrapEl.classList.remove('hidden');
-    statusBubbleEl.classList.toggle('waiting', activeState === 'waiting' || count > 0);
-    bubbleDotEl.className = `bubble-dot ${activeState || 'waiting'}`;
-
-    const text =
-      count > 0
-        ? ws.task || (count > 1 ? `${count} 项待处理确认` : '等你确认')
-        : ws.task || STATE_DEFAULT_TEXT[activeState] || '';
-    bubbleTextEl.textContent = text;
-
-    if (count > 0) {
-      bubbleBadgeEl.textContent = String(count);
-      bubbleBadgeEl.classList.remove('hidden');
-      attentionRingEl.classList.remove('hidden');
-    } else {
-      bubbleBadgeEl.classList.add('hidden');
-      attentionRingEl.classList.add('hidden');
-    }
+    statusBubbleEl.classList.toggle('waiting', view.bubble.waiting);
+    bubbleDotEl.className = `bubble-dot ${view.bubble.dotState}`;
+    bubbleTextEl.textContent = view.bubble.text;
+    bubbleBadgeEl.textContent = String(view.bubble.badgeCount);
+    bubbleBadgeEl.classList.toggle('hidden', !view.bubble.badgeVisible);
+    attentionRingEl.classList.toggle('hidden', !view.bubble.attentionRing);
     petCornerBadgeEl.classList.add('hidden');
     positionWorkflowBadges();
   }
@@ -458,6 +421,7 @@
       if (newest) cardView.selectInteraction(newest.id);
       cardOpen = true;
     }
+    cardView.syncPendingQueue(nextItems);
 
     const notifyLeaf = sections.notify;
     if (notifyLeaf && typeof notifyLeaf.counter === 'number') {
@@ -507,14 +471,11 @@
       contextMenuEl.appendChild(sep);
     };
 
-    addItem(
-      cardOpen ? '收起工作卡片' : '展开工作卡片',
-      state.pendingQueue.length > 0 ? String(state.pendingQueue.length) : '',
-      () => {
-        cardOpen = !cardOpen;
-        renderAll();
-      },
-    );
+    const menuPendingCount = window.TensuuStatusView.statusViewOf(state).menuPendingCount;
+    addItem(cardOpen ? '收起工作卡片' : '展开工作卡片', menuPendingCount > 0 ? String(menuPendingCount) : '', () => {
+      cardOpen = !cardOpen;
+      renderAll();
+    });
     addItem('唤起 DSH 主窗口', '↗', () => void apiJson('/reveal', 'POST'));
     addSep();
     const curSize = Number(cfg.sizePx) || 340;
@@ -651,7 +612,7 @@
       return;
     }
     if (payload?.sessionId) {
-      void apiJson('/focus-session', 'POST', { sessionId: payload.sessionId });
+      focusSession(payload.sessionId);
     } else {
       void apiJson('/reveal', 'POST');
     }

@@ -17,6 +17,12 @@ import { resolveHostLogger, resolveHostService, type HostContext, type HostLogge
 import { DesktopPetLauncher } from './host/desktop/launcher.ts';
 import { registerApprovalBridge } from './host/interaction/approval-bridge.ts';
 import { humanTodoBubbleText, latestPendingInteraction } from './host/interaction/human-todo-text.ts';
+import {
+  groupPendingByRoot,
+  rootOfInteraction,
+  withRootAttribution,
+  type RootSessionResolver,
+} from './host/interaction/pending-roots.ts';
 import { InteractionQueue } from './host/interaction/queue.ts';
 import { registerQuestionsBridge } from './host/interaction/questions-bridge.ts';
 import { PACKAGE_ROOT, userConfigPath } from './host/paths.ts';
@@ -168,6 +174,9 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
   };
 
   let publishing = false;
+  let activeRootResolver: RootSessionResolver | null = null;
+  const resolveRoot: RootSessionResolver = (sessionId) =>
+    activeRootResolver?.(sessionId) ?? { sessionId, title: queue.sessionTitleOf(sessionId) };
   const workflow = new RootWorkflowStore({
     onChange: () => publishEffectiveWorkStatus(),
     onSettled: (event) => {
@@ -182,25 +191,33 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     publishing = true;
     try {
       const pending = queue.list();
-      const pendingIds = new Set(pending.map((item) => item.sessionId));
+      if (pending.length > 0) {
+        const attributed = withRootAttribution(pending, resolveRoot);
+        if (JSON.stringify(attributed) !== JSON.stringify(stateHub.snapshot().sections.pendingQueue.data)) {
+          stateHub.publishPendingQueue(attributed);
+        }
+      }
+      const groups = groupPendingByRoot(pending, resolveRoot);
+      const pendingRootIds = new Set(groups.map((group) => group.root.sessionId));
       for (const root of workflow.snapshot().roots) {
-        if (!pendingIds.has(root.sessionId) && root.bucket === 'waiting') {
+        if (!pendingRootIds.has(root.sessionId) && root.bucket === 'waiting') {
           workflow.setWaiting(root.sessionId, false, root.sessionTitle);
         }
       }
-      for (const item of pending) {
-        workflow.setWaiting(item.sessionId, true, item.sessionTitle, humanTodoBubbleText(item));
+      for (const group of groups) {
+        const newest = group.items[group.items.length - 1];
+        if (newest) workflow.setWaiting(group.root.sessionId, true, group.root.title, humanTodoBubbleText(newest));
       }
       const next = workflow.snapshot();
       const latest = latestPendingInteraction(pending);
       if (latest) {
+        const root = rootOfInteraction(latest, resolveRoot);
         stateHub.publishWorkStatus({
           ...next,
           state: 'waiting',
           task: humanTodoBubbleText(latest),
-          sessionId: latest.sessionId ?? next.sessionId,
-          sessionTitle: latest.sessionTitle ?? next.sessionTitle,
-          waitingCount: Math.max(next.waitingCount, pendingIds.size),
+          sessionId: root.sessionId,
+          sessionTitle: root.title,
           updatedAtMs: Date.now(),
         });
         return;
@@ -212,7 +229,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
   }
 
   const queue = new InteractionQueue((items) => {
-    stateHub.publishPendingQueue(items);
+    stateHub.publishPendingQueue(withRootAttribution(items, resolveRoot));
     publishEffectiveWorkStatus();
   });
 
@@ -244,6 +261,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
     onNotify: emitNotify,
   });
   isSessionSilent = sessionWatch.isSilentSession;
+  activeRootResolver = sessionWatch.resolveRoot;
 
   let launcher: DesktopPetLauncher | null = null;
 

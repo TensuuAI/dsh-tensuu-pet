@@ -3,8 +3,8 @@
  * `plan-review` 详情与工具权限直批。
  *
  * 提交格式严格遵守 DSH `AskUserQuestionAnswer` (`{ answers: [{ id, selected, custom? }] }`)。
- * 顶部标签按 `sessionId` 聚合，避免同会话多条待办渲染成多个同名标签；分组与标签文案抽为纯函数，
- * 浏览器经 `window.TensuuWorkCardView` 使用类，Node 经 `require` 直接取得纯模型用于测试。
+ * 顶部标签按可见根会话聚合，避免同会话多条待办渲染成多个同名标签；分组与标签文案抽为纯函数，
+ * 浏览器与 Node 共用卡片类及分组模型。
  * @module @tensuuai/dsh-tensuu-pet/electron-helper/renderer/card-view
  */
 (function attachCardView(globalScope) {
@@ -36,21 +36,33 @@
     return display?.zh || display?.['zh-CN'] || display?.en || q.detail || '';
   }
 
+  /** 待办所属可见根会话：宿主在快照里补充根归属，旧数据回退到条目自身会话。 */
+  function rootKeyOf(item) {
+    return typeof item.rootSessionId === 'string' && item.rootSessionId ? item.rootSessionId : item.sessionId;
+  }
+
+  /** 根会话标题优先；根标题未知时回退到条目自身会话标题。 */
+  function rootTitleOf(item) {
+    if (typeof item.rootSessionTitle === 'string' && item.rootSessionTitle.trim()) return item.rootSessionTitle.trim();
+    return item.sessionTitle?.trim() ? item.sessionTitle : null;
+  }
+
   /**
-   * 按 `sessionId` 聚合待办，保持会话首次出现顺序与组内队列顺序。
+   * 按可见根会话聚合待办，保持根会话首次出现顺序与组内队列顺序。
    *
    * @param items - 待处理队列快照，已按入队时间升序。
-   * @returns 分组数组；各组 `items` 之和等于输入长度。
+   * @returns 分组数组；各组 `sessionId` 为根会话，`items` 之和等于输入长度。
    */
   function groupInteractionsBySession(items) {
     const groups = [];
-    const bySession = new Map();
+    const byRoot = new Map();
     for (const item of items) {
-      const title = item.sessionTitle?.trim() ? item.sessionTitle : null;
-      let group = bySession.get(item.sessionId);
+      const rootId = rootKeyOf(item);
+      const title = rootTitleOf(item);
+      let group = byRoot.get(rootId);
       if (!group) {
-        group = { sessionId: item.sessionId, sessionTitle: title, items: [] };
-        bySession.set(item.sessionId, group);
+        group = { sessionId: rootId, sessionTitle: title, items: [] };
+        byRoot.set(rootId, group);
         groups.push(group);
       } else if (title) {
         group.sessionTitle = title;
@@ -70,8 +82,8 @@
   /**
    * 生成顶部会话标签文案：`[序号] 类型 · 标题`，多条待办时插入条数。
    *
-   * @param group - `groupInteractionsBySession` 产出的一个会话分组。
-   * @param index - 会话在分组数组中的下标，用于序号与空标题回退。
+   * @param group - `groupInteractionsBySession` 产出的一个根会话分组。
+   * @param index - 根会话在分组数组中的下标，用于序号与空标题回退。
    */
   function sessionTabLabel(group, index) {
     const title = (group.sessionTitle || '').trim() || `会话 ${index + 1}`;
@@ -105,7 +117,24 @@
       this.drafts = new Map();
       this.heldIds = new Set();
       this.submitting = false;
+      this.submittedId = null;
+      this.pendingQueue = [];
       this.errorMessage = '';
+    }
+
+    /** 提交回应和队列快照可先后到达；两者都确认后才允许处理下一项。 */
+    syncPendingQueue(items) {
+      this.pendingQueue = items;
+      this.pruneDrafts(items);
+      if (items.length === 0) this.lastSessionId = null;
+      this.finishSubmission();
+    }
+
+    finishSubmission() {
+      if (this.submittedId === null || this.pendingQueue.some((item) => item.id === this.submittedId)) return;
+      this.submittedId = null;
+      this.submitting = false;
+      if (this.pendingQueue.length === 0) this.callbacks.onClose();
     }
 
     selectInteraction(interactionId) {
@@ -162,13 +191,12 @@
     }
 
     render(state) {
-      const focusedSwitcher = this.captureFocusedSwitcher();
       const items = Array.isArray(state.pendingQueue) ? state.pendingQueue : [];
-      this.pruneDrafts(items);
+      if (this.submitting && items.length === 0) return;
+      const focusedSwitcher = this.captureFocusedSwitcher();
       this.container.innerHTML = '';
 
       if (items.length === 0) {
-        this.lastSessionId = null;
         this.renderIdleCard(state.workStatus);
         this.restoreFocusedSwitcher(focusedSwitcher);
         return;
@@ -177,25 +205,26 @@
       const groups = groupInteractionsBySession(items);
       let current = items.find((item) => item.id === this.selectedId);
       if (!current) {
-        // 当前条目提交后同会话仍有待办时留在该会话，否则回到第一组第一条。
-        const preferred = this.lastSessionId ? items.find((item) => item.sessionId === this.lastSessionId) : undefined;
+        // 当前条目提交后同根会话仍有待办时留在该会话，否则回到第一组第一条。
+        const preferred = this.lastSessionId ? items.find((item) => rootKeyOf(item) === this.lastSessionId) : undefined;
         current = preferred || items[0];
         this.selectedId = current.id;
       }
-      this.lastSessionId = current.sessionId;
-      const currentGroup = groups.find((group) => group.sessionId === current.sessionId);
+      const currentRootId = rootKeyOf(current);
+      this.lastSessionId = currentRootId;
+      const currentGroup = groups.find((group) => group.sessionId === currentRootId);
 
       // 顶部按会话聚合的切换条：仅会话数大于 1 时出现
       if (groups.length > 1) {
         const tabs = el('div', 'card-tabs');
         groups.forEach((group, index) => {
-          const active = group.sessionId === current.sessionId;
+          const active = group.sessionId === currentRootId;
           const btn = el('button', `card-tab${active ? ' active' : ''}`, sessionTabLabel(group, index));
           btn.type = 'button';
           btn.setAttribute('aria-pressed', String(active));
           btn.dataset.sessionId = group.sessionId;
           btn.addEventListener('click', () => {
-            if (current.sessionId === group.sessionId) return;
+            if (currentRootId === group.sessionId) return;
             this.selectedId = group.items[0].id;
             this.errorMessage = '';
             this.render(state);
@@ -241,12 +270,14 @@
                 ? '待补答'
                 : '模型提问';
       left.appendChild(el('span', `kind-pill ${pillKind}`, pillText));
-      left.appendChild(el('span', 'card-session-title', current.sessionTitle || current.sessionId));
+      left.appendChild(
+        el('span', 'card-session-title', currentGroup?.sessionTitle || rootTitleOf(current) || currentRootId),
+      );
 
       const actions = el('div', 'card-header-actions');
       const jumpBtn = el('button', 'icon-btn', '跳转原会话 ↗');
       jumpBtn.type = 'button';
-      jumpBtn.addEventListener('click', () => this.callbacks.onFocusSession(current.sessionId));
+      jumpBtn.addEventListener('click', () => this.callbacks.onFocusSession(currentRootId));
       const closeBtn = el('button', 'icon-btn', '×');
       closeBtn.type = 'button';
       closeBtn.title = '收起卡片';
@@ -485,36 +516,35 @@
           ...(trimmedCustom ? { custom: trimmedCustom } : {}),
         });
       }
-      this.submitting = true;
-      this.errorMessage = '';
-      this.callbacks.onRerender();
-      try {
-        const result = await this.callbacks.onSubmitAnswer(item.id, { answers });
-        if (!result.ok) {
-          this.errorMessage = result.message || '提交失败，可能已在 DSH 主界面处理';
-        }
-      } finally {
-        this.submitting = false;
-        this.callbacks.onRerender();
-      }
+      return this.submitInteraction(item.id, () => this.callbacks.onSubmitAnswer(item.id, { answers }), '提交失败');
     }
 
-    async submitApproval(interactionId, decision) {
+    submitApproval(interactionId, decision) {
+      return this.submitInteraction(
+        interactionId,
+        () => this.callbacks.onSubmitApproval(interactionId, decision),
+        '审批失败',
+      );
+    }
+
+    async submitInteraction(interactionId, submit, failure) {
+      if (this.submitting) return;
       this.submitting = true;
       this.errorMessage = '';
       this.callbacks.onRerender();
       try {
-        const result = await this.callbacks.onSubmitApproval(interactionId, decision);
-        if (!result.ok) {
-          this.errorMessage = result.message || '审批失败，可能已在 DSH 主界面处理';
-        }
-      } finally {
-        this.submitting = false;
-        this.callbacks.onRerender();
+        const result = await submit();
+        if (result.ok) this.submittedId = interactionId;
+        else this.errorMessage = result.message || `${failure}，可能已在 DSH 主界面处理`;
+      } catch {
+        this.errorMessage = `${failure}，请检查连接后重试`;
       }
+      if (this.submittedId === null) this.submitting = false;
+      else this.finishSubmission();
+      this.callbacks.onRerender();
     }
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = cardModel;
+  if (typeof module === 'object' && module.exports) module.exports = { ...cardModel, WorkCardView };
   if (globalScope) globalScope.TensuuWorkCardView = WorkCardView;
 })(typeof window === 'undefined' ? null : window);

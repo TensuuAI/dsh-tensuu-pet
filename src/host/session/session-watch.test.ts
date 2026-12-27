@@ -39,7 +39,7 @@ function makeWatchHarness(settleMs = 20) {
     settleContinued: (sessionId, callId) => settledCalls.push({ sessionId, callId }),
   };
 
-  registerSessionWatch({
+  const watch = registerSessionWatch({
     ctx,
     workflow,
     queue,
@@ -52,6 +52,7 @@ function makeWatchHarness(settleMs = 20) {
   });
 
   return {
+    watch,
     workflow,
     continuedCalls,
     settledCalls,
@@ -318,5 +319,19 @@ describe('SessionWatch & ToolDetail', () => {
     });
     assert.equal(h.workflow.snapshot().state, 'waiting');
     assert.equal(h.workflow.snapshot().task, '等待你回答问题');
+  });
+
+  it('resolves subagent sessions to their visible root and title', () => {
+    const h = makeWatchHarness();
+    const root: HostSessionLike = { header: { id: 'root-r', title: '根会话标题' } };
+    const child: HostSessionLike = {
+      header: { id: 'child-r', origin: 'subagent', parentSession: 'root-r', delegationDepth: 1 },
+    };
+    h.emit(root, { type: 'turn/start', seq: 1 });
+    h.emit(child, { type: 'turn/start', seq: 1 });
+
+    assert.deepEqual(h.watch.resolveRoot('child-r'), { sessionId: 'root-r', title: '根会话标题' });
+    assert.deepEqual(h.watch.resolveRoot('root-r'), { sessionId: 'root-r', title: '根会话标题' });
+    assert.deepEqual(h.watch.resolveRoot('unknown'), { sessionId: 'unknown', title: null });
   });
 });

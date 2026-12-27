@@ -20,6 +20,10 @@ export interface PendingQuestionItem {
   readonly sessionId: string;
   /** 所属会话可读标题；未知时为 null。 */
   readonly sessionTitle: string | null;
+  /** 展示用：所属可见根会话 ID；原始队列条目不带该字段。 */
+  readonly rootSessionId?: string;
+  /** 展示用：所属可见根会话标题；未知时为 null。 */
+  readonly rootSessionTitle?: string | null;
   /** 关联的 tool call ID；非 timed 阻塞提问可能为 null。 */
   readonly callId: string | null;
   /** 当前提问处于实时瀑布流等待还是已转入后台续答。 */
@@ -43,6 +47,10 @@ export interface PendingApprovalItem {
   readonly sessionId: string;
   /** 所属会话可读标题；未知时为 null。 */
   readonly sessionTitle: string | null;
+  /** 展示用：所属可见根会话 ID；原始队列条目不带该字段。 */
+  readonly rootSessionId?: string;
+  /** 展示用：所属可见根会话标题；未知时为 null。 */
+  readonly rootSessionTitle?: string | null;
   /** 关联的 tool call ID；缺失时为 null。 */
   readonly callId: string | null;
   /** 申请权限的工具名称。 */
