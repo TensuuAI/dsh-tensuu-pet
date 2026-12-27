@@ -1,6 +1,6 @@
 {
   "name": "@tensuuai/dsh-tensuu-pet",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "面向日常工作流的 DSH 桌面透明桌宠：提问提醒与卡片内直答、权限审批一键拍板、多会话队列与工作状态联动。",
   "icon": "assets/logo.png",
   "keywords": [
