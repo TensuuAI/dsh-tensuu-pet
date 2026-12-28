@@ -624,7 +624,7 @@ body {
   filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.34));
 }
 
-/* 悬空素材的脚底比待机高一个抬升量；下移同一数值，让悬停脚底回到已抬升的默认基线。 */
+/* 拖拽帧的脚底按实测最底行对齐到待机基线，偏移由渲染层逐帧写入。 */
 .pet-video.is-drag-aligned {
   transform: translateX(-50%) translateY(var(--drag-align-y, 0px));
 }

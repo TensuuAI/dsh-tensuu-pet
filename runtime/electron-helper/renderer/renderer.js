@@ -22,6 +22,9 @@
   const workflowBadgesEl = document.getElementById('workflow-badges');
   const contextMenuEl = document.getElementById('context-menu');
 
+  // 逐帧读取视频像素要求媒体源不污染 canvas；dsh-pet 协议允许匿名跨域加载。
+  petVideoEl.crossOrigin = 'anonymous';
+
   const picker = new window.TensuuAnimationPicker();
   const clickAudio = new Audio(`${API}/assets/sound/click-duck.wav`);
   clickAudio.preload = 'auto';
@@ -85,6 +88,7 @@
     } else {
       currentAnimation = name;
       petVideoEl.loop = !oneShot;
+      stopDragFootTracking();
       petVideoEl.src = `${API}/assets/webm/${encodeURIComponent(name)}.webm`;
     }
     petVideoEl.play().catch(() => {
@@ -95,6 +99,16 @@
   /** 拖拽素材悬停段脚底相对待机大约上移 32 源像素（640 源宽）；这一差值用作默认脚底基线的抬升量。 */
   const FOOT_LIFT_SOURCE_PX = 32;
   const FOOT_LIFT_SOURCE_WIDTH_PX = 640;
+  /** 待机素材在 640×360 源画布上 alpha>=128 的鞋底最底行，拖拽帧按此行对齐。 */
+  const FOOT_BASELINE_SOURCE_ROW = 329;
+  const FOOT_BASELINE_SOURCE_HEIGHT_PX = 360;
+  const FOOT_ALPHA_THRESHOLD = 128;
+
+  let footCanvas = null;
+  let footCanvasContext = null;
+  let dragFootRow = null;
+  let dragFootCallbackId = null;
+  let dragFootUnavailable = false;
 
   /** 驻留与单次让位的决策集中在动画状态机；此处只做接线、DOM 与视频播放。 */
   const animationState = window.TensuuAnimationStateMachine.createAnimationStateMachine({
@@ -125,14 +139,95 @@
     return Math.round((FOOT_LIFT_SOURCE_PX * sizePx) / FOOT_LIFT_SOURCE_WIDTH_PX);
   }
 
-  function syncDragAlign() {
-    const align = dragging && dragMoved;
-    petVideoEl.classList.toggle('is-drag-aligned', align);
-    if (!align) {
+  function dragFootTrackingActive() {
+    return dragging && dragMoved && !dragFootUnavailable;
+  }
+
+  function applyDragFootOffset(sourceRow) {
+    if (sourceRow === null || !dragFootTrackingActive()) {
+      petVideoEl.classList.remove('is-drag-aligned');
       petVideoEl.style.removeProperty('--drag-align-y');
       return;
     }
-    petVideoEl.style.setProperty('--drag-align-y', `${footLiftPxFor(currentSizePx())}px`);
+    const videoWidth = petVideoEl.videoWidth || FOOT_LIFT_SOURCE_WIDTH_PX;
+    const videoHeight = petVideoEl.videoHeight || FOOT_BASELINE_SOURCE_HEIGHT_PX;
+    const baselineRow = (FOOT_BASELINE_SOURCE_ROW * videoHeight) / FOOT_BASELINE_SOURCE_HEIGHT_PX;
+    const offsetPx = ((baselineRow - sourceRow) * currentSizePx()) / videoWidth;
+    petVideoEl.style.setProperty('--drag-align-y', `${offsetPx.toFixed(3)}px`);
+    petVideoEl.classList.add('is-drag-aligned');
+  }
+
+  function stopDragFootTracking() {
+    if (dragFootCallbackId !== null) {
+      petVideoEl.cancelVideoFrameCallback(dragFootCallbackId);
+      dragFootCallbackId = null;
+    }
+    dragFootRow = null;
+    applyDragFootOffset(null);
+  }
+
+  function measureDragFootRow() {
+    const videoWidth = petVideoEl.videoWidth;
+    const videoHeight = petVideoEl.videoHeight;
+    if (!videoWidth || !videoHeight) return null;
+    if (!footCanvas) {
+      footCanvas = document.createElement('canvas');
+      footCanvasContext = footCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!footCanvasContext) return null;
+    if (footCanvas.width !== videoWidth || footCanvas.height !== videoHeight) {
+      footCanvas.width = videoWidth;
+      footCanvas.height = videoHeight;
+    }
+    footCanvasContext.clearRect(0, 0, videoWidth, videoHeight);
+    footCanvasContext.drawImage(petVideoEl, 0, 0, videoWidth, videoHeight);
+    const pixels = footCanvasContext.getImageData(0, 0, videoWidth, videoHeight).data;
+    for (let y = videoHeight - 1; y >= 0; y -= 1) {
+      const rowStart = y * videoWidth * 4;
+      for (let x = 0; x < videoWidth; x += 1) {
+        if (pixels[rowStart + x * 4 + 3] >= FOOT_ALPHA_THRESHOLD) return y;
+      }
+    }
+    return null;
+  }
+
+  function armDragFootTracking() {
+    if (!dragFootTrackingActive() || dragFootCallbackId !== null) return;
+    if (typeof petVideoEl.requestVideoFrameCallback !== 'function') {
+      dragFootUnavailable = true;
+      return;
+    }
+    dragFootCallbackId = petVideoEl.requestVideoFrameCallback(onDragFootFrame);
+  }
+
+  function onDragFootFrame() {
+    dragFootCallbackId = null;
+    if (!dragFootTrackingActive()) {
+      dragFootRow = null;
+      applyDragFootOffset(null);
+      return;
+    }
+    if (!dragFootUnavailable) {
+      try {
+        dragFootRow = measureDragFootRow();
+      } catch {
+        dragFootUnavailable = true;
+        dragFootRow = null;
+      }
+    }
+    applyDragFootOffset(dragFootRow);
+    armDragFootTracking();
+  }
+
+  function syncDragAlign() {
+    if (!dragFootTrackingActive()) {
+      if (dragFootCallbackId !== null || dragFootRow !== null || petVideoEl.classList.contains('is-drag-aligned')) {
+        stopDragFootTracking();
+      }
+      return;
+    }
+    applyDragFootOffset(dragFootRow);
+    armDragFootTracking();
   }
 
   function syncAnimation() {

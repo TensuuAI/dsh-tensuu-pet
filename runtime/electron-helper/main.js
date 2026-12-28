@@ -24,9 +24,14 @@ const {
 } = require('./platform/taskbar-watchdog.js');
 const { topmostLevel } = require('./platform/topmost-watchdog.js');
 const { trayPlatform } = require('./platform/tray-platform.js');
+const {
+  WINDOW_WIDTH,
+  WINDOW_HEIGHT,
+  designWindowBounds,
+  positionedWindowBounds,
+  resetWindowBounds,
+} = require('./platform/window-bounds.js');
 
-const WINDOW_WIDTH = 440;
-const WINDOW_HEIGHT = 720;
 const ASSETS_ROOT = path.resolve(__dirname, '..', '..', 'assets');
 const HOST_PID = parseHostPid(process.env.DSH_TENSUU_PET_HOST_PID);
 const BRIDGE_TOKEN = String(process.env.DSH_TENSUU_PET_BRIDGE_TOKEN || '');
@@ -155,15 +160,11 @@ function startPointerPoll() {
   pointerTimer.unref?.();
 }
 
-function clampPositionToWorkAreas(x, y, width, height) {
-  const displays = screen.getAllDisplays();
-  if (displays.length === 0) return { x, y };
-  const center = { x: x + width / 2, y: y + height / 2 };
+function windowBoundsAt(x, y) {
+  if (screen.getAllDisplays().length === 0) return designWindowBounds(x, y);
+  const center = { x: x + WINDOW_WIDTH / 2, y: y + WINDOW_HEIGHT / 2 };
   const target = screen.getDisplayNearestPoint(center) || screen.getPrimaryDisplay();
-  const area = target.workArea;
-  const clampedX = Math.max(area.x - Math.round(width * 0.4), Math.min(area.x + area.width - 80, x));
-  const clampedY = Math.max(area.y - Math.round(height * 0.3), Math.min(area.y + area.height - 80, y));
-  return { x: Math.round(clampedX), y: Math.round(clampedY) };
+  return positionedWindowBounds(x, y, target.workArea);
 }
 
 function createWindow() {
@@ -204,11 +205,7 @@ function createWindow() {
     .on('line', (action) => {
       if (win.isDestroyed() || !['show', 'reset', 'card'].includes(action)) return;
       if (action === 'reset') {
-        const a = screen.getPrimaryDisplay().workArea;
-        win.setPosition(
-          a.x + Math.max(0, a.width - WINDOW_WIDTH - 20),
-          a.y + Math.max(0, a.height - WINDOW_HEIGHT - 12),
-        );
+        win.setBounds(resetWindowBounds(screen.getPrimaryDisplay().workArea), false);
       }
       if (win.isMinimized()) win.restore();
       win.showInactive();
@@ -312,8 +309,7 @@ function registerIpc() {
     const dy = Number(payload?.dy) || 0;
     if (dx === 0 && dy === 0) return;
     const cur = mainWin.getBounds();
-    const next = clampPositionToWorkAreas(cur.x + dx, cur.y + dy, cur.width, cur.height);
-    mainWin.setPosition(next.x, next.y, false);
+    mainWin.setBounds(windowBoundsAt(cur.x + dx, cur.y + dy), false);
   });
 
   ipcMain.on('pet:set-topmost', (_event, flag) => {
