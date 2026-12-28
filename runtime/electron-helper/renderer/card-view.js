@@ -124,17 +124,19 @@
 
     /** 提交回应和队列快照可先后到达；两者都确认后才允许处理下一项。 */
     syncPendingQueue(items) {
+      const hadPending = this.pendingQueue.length > 0;
+      const responsePending = this.submitting && this.submittedId === null;
       this.pendingQueue = items;
       this.pruneDrafts(items);
       if (items.length === 0) this.lastSessionId = null;
       this.finishSubmission();
+      if (hadPending && items.length === 0 && !responsePending) this.callbacks.onClose();
     }
 
     finishSubmission() {
       if (this.submittedId === null || this.pendingQueue.some((item) => item.id === this.submittedId)) return;
       this.submittedId = null;
       this.submitting = false;
-      if (this.pendingQueue.length === 0) this.callbacks.onClose();
     }
 
     selectInteraction(interactionId) {
@@ -541,6 +543,7 @@
       }
       if (this.submittedId === null) this.submitting = false;
       else this.finishSubmission();
+      if (this.pendingQueue.length === 0) this.callbacks.onClose();
       this.callbacks.onRerender();
     }
   }
