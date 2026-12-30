@@ -14,14 +14,21 @@ const { parseRange } = require('../platform/range.js');
 const BRIDGE_PREFIX = 'dsh-tensuu-pet-bridge:';
 const REQUEST_TIMEOUT_MS = 35_000;
 const DEGRADED_TIMEOUT_MS = 8_000;
+const MAX_CONTROL_BODY_BYTES = 4096;
+const CONTROL_ACTIONS = new Set(['show', 'reset', 'card']);
 const HOST_ORIGIN = String(process.env.DSH_TENSUU_PET_HOST_ORIGIN || '').replace(/\/$/u, '');
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(payload));
+}
 
 /**
  * 创建并启动本地回环回调服务器，返回 `request()` 与协议注册方法。
  *
- * @param {{ token: string; onQuit: () => void }} options
+ * @param {{ token: string; onQuit: () => void; onControl: (action: string) => { ok: boolean; delivery?: string; error?: { code?: string; message?: string } } }} options
  */
-function createBridge({ token, onQuit }) {
+function createBridge({ token, onQuit, onControl }) {
   let nextId = 1;
   /** @type {Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>} */
   const pending = new Map();
@@ -103,6 +110,58 @@ function createBridge({ token, onQuit }) {
           res.writeHead(200);
           res.end('ok');
           setImmediate(onQuit);
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/control') {
+          if (typeof onControl !== 'function') {
+            sendJson(res, 503, { ok: false, error: { code: 'helper-not-ready', message: '桌宠窗口尚未就绪' } });
+            return;
+          }
+          const chunks = [];
+          let size = 0;
+          let tooLarge = false;
+          req.on('data', (chunk) => {
+            size += chunk.byteLength;
+            if (size > MAX_CONTROL_BODY_BYTES) {
+              tooLarge = true;
+              return;
+            }
+            chunks.push(chunk);
+          });
+          req.on('end', () => {
+            if (tooLarge) {
+              sendJson(res, 413, { ok: false, error: { code: 'control-body-too-large', message: '控制请求体过大' } });
+              return;
+            }
+            let message;
+            try {
+              message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            } catch {
+              sendJson(res, 400, { ok: false, error: { code: 'invalid-json', message: '控制请求不是有效 JSON' } });
+              return;
+            }
+            const action = message && typeof message === 'object' ? message.action : undefined;
+            if (typeof action !== 'string' || !CONTROL_ACTIONS.has(action)) {
+              sendJson(res, 400, { ok: false, error: { code: 'invalid-action', message: '不支持的控制动作' } });
+              return;
+            }
+            let result;
+            try {
+              result = onControl(action);
+            } catch (error) {
+              result = {
+                ok: false,
+                error: { code: 'helper-control-failed', message: String(error?.message || error) },
+              };
+            }
+            if (result && result.ok === true) {
+              sendJson(res, 200, { ok: true, delivery: result.delivery === 'dispatched' ? 'dispatched' : 'applied' });
+              return;
+            }
+            const code = result?.error?.code || 'helper-control-failed';
+            const text = result?.error?.message || '桌宠控制失败';
+            sendJson(res, code === 'helper-not-ready' ? 503 : 502, { ok: false, error: { code, message: text } });
+          });
           return;
         }
         if (req.method === 'POST' && req.url === '/respond') {

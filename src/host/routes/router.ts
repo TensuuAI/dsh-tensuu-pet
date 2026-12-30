@@ -8,6 +8,12 @@ import { extname } from 'node:path';
 import { z } from 'zod';
 import { CORE_ANIMATIONS, ROUTE_PREFIX, WORK_STATUS_ANIMATIONS } from '../../shared/constants.ts';
 import { approvalDecisionBodySchema, parseQuestionAnswerBody } from '../../shared/interaction.ts';
+import {
+  SIDEBAR_BUCKETS,
+  SIDEBAR_SURFACES,
+  SIDEBAR_TITLE_MAX_LENGTH,
+  type SidebarAlignmentFrame,
+} from '../../shared/sidebar-alignment.ts';
 import type { ConfigStore } from '../config-store.ts';
 import type { InteractionQueue } from '../interaction/queue.ts';
 import { listWebmAnimations, resolveAssetPath, type AssetBucket } from '../paths.ts';
@@ -31,7 +37,16 @@ export interface RouterDeps {
   readonly onConfigChanged?: () => void;
   readonly onMarkRead?: (sessionId: string) => void;
   readonly onActiveSession?: (sessionId: string | null) => void;
+  readonly onSidebarProjection?: (frame: SidebarAlignmentFrame) => { readonly accepted: boolean };
   readonly packageRoot?: string;
+}
+
+/** 路由入口携带的请求上下文最小视图（由 DSH webServer 路由处理器传入）。 */
+export interface RouteRequestHeaders {
+  /** 请求到达的通道：仅 DSH 认证 webServer 通道可为 web；助手本地桥不携带。 */
+  readonly channel?: 'web' | 'bridge';
+  /** 请求是否由 DSH webServer 以已认证的活体 Peer 放行。 */
+  readonly authenticated?: boolean;
 }
 
 const focusSessionBodySchema = z
@@ -43,6 +58,28 @@ const focusSessionBodySchema = z
 const sessionTitlesBodySchema = z
   .object({
     titles: z.record(z.string().min(1).max(200), z.string().max(200)),
+  })
+  .strict();
+
+const sidebarProjectionBodySchema = z
+  .object({
+    ready: z.boolean(),
+    surface: z.enum(SIDEBAR_SURFACES),
+    instanceId: z.string().trim().min(1).max(100),
+    startedAtMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sessions: z
+      .array(
+        z
+          .object({
+            sessionId: z.string().trim().min(1).max(200),
+            title: z.string().max(SIDEBAR_TITLE_MAX_LENGTH),
+            bucket: z.enum(SIDEBAR_BUCKETS),
+            runningSubagentCount: z.number().int().min(0).max(9999),
+          })
+          .strict(),
+      )
+      .max(2000),
   })
   .strict();
 
@@ -83,14 +120,24 @@ function stripRoutePrefix(pathname: string): string | null {
 
 /** 构造统一路由分发函数。 */
 export function createRouteHandler(deps: RouterDeps) {
-  const { configStore, stateHub, queue, onRevealHost, onConfigChanged, onMarkRead, onActiveSession, packageRoot } =
-    deps;
+  const {
+    configStore,
+    stateHub,
+    queue,
+    onRevealHost,
+    onConfigChanged,
+    onMarkRead,
+    onActiveSession,
+    onSidebarProjection,
+    packageRoot,
+  } = deps;
 
   return async function handleRoute(
     rawUrl: string,
     rawMethod = 'GET',
     rawBody?: string,
     signal?: AbortSignal,
+    headers?: RouteRequestHeaders,
   ): Promise<RouteResult> {
     const method = rawMethod.toUpperCase();
     let parsedUrl: URL;
@@ -235,6 +282,31 @@ export function createRouteHandler(deps: RouterDeps) {
     if (method === 'POST' && path === '/reveal') {
       onRevealHost();
       return jsonResponse(200, { ok: true });
+    }
+
+    if (method === 'POST' && path === '/sidebar-projection') {
+      if (headers?.channel !== 'web' || headers?.authenticated !== true) {
+        return jsonResponse(403, {
+          ok: false,
+          error: {
+            code: 'unauthenticated-channel',
+            message: 'projection is accepted from an authenticated DSH web Peer only',
+          },
+        });
+      }
+      const parsed = parseJsonBody(rawBody);
+      if (!parsed.ok) {
+        return jsonResponse(400, { ok: false, error: { code: 'bad-json', message: 'invalid JSON body' } });
+      }
+      const checked = sidebarProjectionBodySchema.safeParse(parsed.data);
+      if (!checked.success) {
+        return jsonResponse(400, {
+          ok: false,
+          error: { code: 'invalid-projection', message: 'invalid sidebar projection' },
+        });
+      }
+      const outcome = onSidebarProjection?.(checked.data);
+      return jsonResponse(200, { ok: true, accepted: outcome?.accepted === true });
     }
 
     if (method === 'POST' && path === '/session-titles') {

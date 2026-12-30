@@ -5,7 +5,8 @@
  * 或 `delegationDepth > 0` 的会话沿 `parentSession` 上溯。
  * @module @tensuuai/dsh-tensuu-pet/host/session/session-tree
  */
-import type { HostSessionHeaderLike, HostSessionLike } from '../context.ts';
+import type { HostContext, HostSessionHeaderLike, HostSessionLike } from '../context.ts';
+import { resolvedSessionTitleOf } from './filters.ts';
 
 /** 解析根会话所需的最小会话头。 */
 export interface SessionTreeMeta {
@@ -17,14 +18,15 @@ export interface SessionTreeMeta {
 }
 
 /** 从宿主会话对象提取树元数据；缺少 id 时返回 null。 */
-export function sessionMetaOf(session: HostSessionLike | undefined): SessionTreeMeta | null {
+export function sessionMetaOf(ctx: HostContext, session: HostSessionLike | undefined): SessionTreeMeta | null {
   const header = session?.header;
   const id = typeof header?.id === 'string' && header.id.trim() ? header.id.trim() : session?.id?.trim();
   if (!id) return null;
-  return metaFromHeader(id, header, session);
+  return metaFromHeader(ctx, id, header, session);
 }
 
 function metaFromHeader(
+  ctx: HostContext,
   id: string,
   header: HostSessionHeaderLike | null | undefined,
   session: HostSessionLike | undefined,
@@ -36,13 +38,13 @@ function metaFromHeader(
     typeof header?.delegationDepth === 'number' && Number.isFinite(header.delegationDepth)
       ? header.delegationDepth
       : undefined;
-  const title = typeof header?.title === 'string' && header.title.trim() ? header.title.trim() : null;
+  const title = resolvedSessionTitleOf(ctx, session);
   return {
     id,
     ...(parent ? { parentSession: parent } : {}),
     ...(origin ? { origin } : {}),
     ...(depth !== undefined ? { delegationDepth: depth } : {}),
-    title: title ?? (typeof session?.header?.title === 'string' ? session.header.title : null),
+    title,
   };
 }
 
@@ -73,6 +75,16 @@ export class SessionTree {
       delegationDepth: meta.delegationDepth ?? prev?.delegationDepth,
       title: meta.title ?? prev?.title ?? null,
     });
+  }
+
+  /** 只在根会话上写标题；子会话事件不得把自身标题借给根。 */
+  setTitle(sessionId: string, title: string | null): void {
+    const existing = this.nodes.get(sessionId);
+    if (title === null) {
+      if (existing && existing.title !== null) this.nodes.set(sessionId, { ...existing, title: null });
+      return;
+    }
+    this.remember({ id: sessionId, title });
   }
 
   /** 读取已记录的会话头。 */

@@ -21,8 +21,10 @@ export const petConfigSchema = z
   .object({
     /** 是否启用桌面宠物。 */
     enabled: z.boolean().default(true),
-    /** 宠物显示名称。 */
-    petName: z.string().trim().min(1).max(32).default('蓝毛小助手'),
+    /** 气泡模式：开启后隐藏鱼动画及其命中区域，仅保留气泡与既有卡片、菜单、拖动交互。 */
+    petBubbleMode: z.boolean().default(false),
+    /** 宠物显示名称；空串表示未设置，显示层回落 DEFAULT_PET_NAME。 */
+    petName: z.string().trim().max(32).default(''),
     /** 宠物显示宽度（像素），高度按 16:9 等比换算。 */
     sizePx: z.number().int().min(180).max(640).default(340),
     /** 四类工作流角标相对气泡或桌宠的水平对齐；默认居右。 */

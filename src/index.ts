@@ -28,6 +28,11 @@ import { registerQuestionsBridge } from './host/interaction/questions-bridge.ts'
 import { PACKAGE_ROOT, userConfigPath } from './host/paths.ts';
 import { createRouteHandler, type RouteResult } from './host/routes/router.ts';
 import { RootWorkflowStore } from './host/session/root-workflow-store.ts';
+import {
+  initialSidebarAlignmentSnapshot,
+  SidebarAlignmentStore,
+  strictAlignmentCapable,
+} from './host/session/sidebar-alignment.ts';
 import { registerSessionWatch, settledEventToNotify } from './host/session/session-watch.ts';
 import { StateHub } from './host/state-hub.ts';
 
@@ -45,6 +50,7 @@ export const inject: readonly string[] = [];
 /** DSH 设置页可编辑的插件配置 Schema（与 `src/shared/config.ts` 及 `locale/*.json` 严格对齐）。 */
 export const Config = Schema.object({
   enabled: Schema.boolean().default(DEFAULTS.enabled),
+  petBubbleMode: Schema.boolean().default(DEFAULTS.petBubbleMode),
   petName: Schema.string().default(DEFAULTS.petName),
   sizePx: Schema.number().min(180).max(640).step(10).default(DEFAULTS.sizePx),
   badgeAlign: Schema.union([...BADGE_ALIGNS]).default(DEFAULTS.badgeAlign),
@@ -95,6 +101,13 @@ function readRequestBody(req: IncomingMessage): Promise<string> {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+function controlFailureStatus(code: string): number {
+  if (code === 'invalid-action') return 400;
+  if (code === 'launcher-disabled') return 409;
+  if (code === 'helper-timeout') return 504;
+  return 503;
 }
 
 /** 将静态素材文件按 HTTP Range 或整文件流式写回响应。 */
@@ -264,6 +277,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
   activeRootResolver = sessionWatch.resolveRoot;
 
   let launcher: DesktopPetLauncher | null = null;
+  const sidebarAlignment = new SidebarAlignmentStore();
 
   const handleRoute = createRouteHandler({
     configStore,
@@ -275,14 +289,34 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
       launcher?.syncEnabled(configStore.get().enabled);
     },
     onMarkRead: (sessionId) => {
+      if (sidebarAlignment.hasSource()) return;
       workflow.markRead(sessionId);
       publishEffectiveWorkStatus();
     },
     onActiveSession: (sessionId) => {
+      if (sidebarAlignment.hasSource()) return;
       workflow.setViewedRoot(sessionId);
       publishEffectiveWorkStatus();
     },
+    onSidebarProjection: (frame) => {
+      const outcome = sidebarAlignment.apply(frame, Date.now());
+      if (outcome.accepted) stateHub.publishSidebarAlignment(outcome.snapshot);
+      return outcome;
+    },
   });
+
+  // 支持严格对齐的 0.4 宿主在首个客户端帧到达前发布「未就绪」快照：桌宠隐藏对齐计数而保留旧事件链动画与交互。
+  // 探测只读宿主自身的客户端插件图（clientModules.clientPath），不采信浏览器页面自报。
+  const initializeSidebarAlignment = (scope: HostContext): void => {
+    if (sidebarAlignment.hasSource()) return;
+    if (!strictAlignmentCapable(scope)) return;
+    stateHub.publishSidebarAlignment(initialSidebarAlignmentSnapshot());
+  };
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['clientModules'], initializeSidebarAlignment);
+  } else {
+    initializeSidebarAlignment(ctx);
+  }
 
   // 挂载到 DSH webServer（优先使用 ctx.inject 动态热挂接，兼容 webServer 晚于本插件启动或热重载）
   const mountWebServer = (scope: HostContext): void => {
@@ -293,7 +327,7 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
         kind: 'prefix',
         path: ROUTE_PREFIX,
         auth: 'required',
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           const controller = new AbortController();
           res.once('close', () => controller.abort());
           try {
@@ -311,13 +345,31 @@ export function apply(ctx: HostContext, hostConfig?: Partial<PetConfig>): void {
                   res.end();
                   return;
                 }
-                await launcher.control(body);
+                const control = await launcher.control(body, controller.signal);
+                if (res.writableEnded || res.destroyed) return;
+                if (!control.ok) {
+                  res.writeHead(controlFailureStatus(control.error.code), {
+                    'content-type': 'application/json; charset=utf-8',
+                    'cache-control': 'no-store',
+                  });
+                  res.end(JSON.stringify({ ok: false, error: control.error, status: launcher.status() }));
+                  return;
+                }
+                res.writeHead(control.delivery === 'dispatched' ? 202 : 200, {
+                  'content-type': 'application/json; charset=utf-8',
+                  'cache-control': 'no-store',
+                });
+                res.end(JSON.stringify({ ok: true, delivery: control.delivery, status: launcher.status() }));
+                return;
               }
               res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
               res.end(JSON.stringify({ status: launcher.status() }));
               return;
             }
-            const result = await handleRoute(req.url ?? ROUTE_PREFIX, method, body, controller.signal);
+            const result = await handleRoute(req.url ?? ROUTE_PREFIX, method, body, controller.signal, {
+              channel: 'web',
+              authenticated: peer !== undefined && peer !== null,
+            });
             if (res.writableEnded) return;
             if (result.file) {
               streamAssetFile(req, res, result);

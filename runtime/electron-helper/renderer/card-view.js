@@ -86,7 +86,7 @@
    * @param index - 根会话在分组数组中的下标，用于序号与空标题回退。
    */
   function sessionTabLabel(group, index) {
-    const title = (group.sessionTitle || '').trim() || `会话 ${index + 1}`;
+    const title = (group.sessionTitle || '').trim() || '未命名会话';
     const pieces = [`[${index + 1}] ${sessionKindLabel(group)}`];
     if (group.items.length > 1) pieces.push(`${group.items.length} 项`);
     pieces.push(title);
@@ -273,7 +273,7 @@
                 : '模型提问';
       left.appendChild(el('span', `kind-pill ${pillKind}`, pillText));
       left.appendChild(
-        el('span', 'card-session-title', currentGroup?.sessionTitle || rootTitleOf(current) || currentRootId),
+        el('span', 'card-session-title', currentGroup?.sessionTitle || rootTitleOf(current) || '未命名会话'),
       );
 
       const actions = el('div', 'card-header-actions');
@@ -347,12 +347,19 @@
     appendRootGroups(body, workStatus) {
       const roots = Array.isArray(workStatus?.roots) ? workStatus.roots : [];
       if (roots.length === 0) return;
-      const groups = [
-        { bucket: 'waiting', label: '待处理' },
-        { bucket: 'completed_unread', label: '已完成' },
-        { bucket: 'error_unread', label: '有异常' },
-        { bucket: 'running', label: '处理中' },
-      ];
+      const groups = workStatus?.aligned
+        ? [
+            { bucket: 'waiting', label: '待处理' },
+            { bucket: 'running', label: '处理中' },
+            { bucket: 'completed_unread', label: '未读' },
+            { bucket: 'error_unread', label: '有异常' },
+          ]
+        : [
+            { bucket: 'waiting', label: '待处理' },
+            { bucket: 'completed_unread', label: '已完成' },
+            { bucket: 'error_unread', label: '有异常' },
+            { bucket: 'running', label: '处理中' },
+          ];
       for (const group of groups) {
         const items = roots.filter((item) => item.bucket === group.bucket);
         if (items.length === 0) continue;
@@ -361,7 +368,7 @@
         for (const item of items) {
           const btn = el('button', 'workflow-root-btn');
           btn.type = 'button';
-          btn.appendChild(el('span', 'workflow-root-title', item.sessionTitle || item.sessionId));
+          btn.appendChild(el('span', 'workflow-root-title', item.sessionTitle || '未命名会话'));
           if (item.bucket === 'running' && item.state === 'error' && item.task) {
             btn.appendChild(el('span', 'workflow-root-task', item.task));
           }

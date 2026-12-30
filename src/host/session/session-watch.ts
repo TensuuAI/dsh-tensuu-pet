@@ -16,7 +16,8 @@ import {
   extractAssistantReplyText,
   isPendingQuestionToolResult,
   parseAskUserQuestions,
-  sessionTitleOf,
+  resolvedSessionTitleOf,
+  sessionTitleEventOf,
 } from './filters.ts';
 import { RootWorkflowStore, type RootSettledEvent } from './root-workflow-store.ts';
 import { isSubagentSession, SessionTree, sessionMetaOf } from './session-tree.ts';
@@ -73,6 +74,12 @@ function agentSessionId(payload: unknown): string | null {
   return stringField(header, 'id') ?? stringField(session, 'id') ?? stringField(agent, 'id');
 }
 
+function inboxTokenOf(actorId: string, payload: unknown): string {
+  const message = asRecord(asRecord(payload)?.message);
+  const messageId = stringField(message, 'id');
+  return `${actorId}:${messageId ?? 'inbox'}`;
+}
+
 function listen(ctx: HostContext, event: string, listener: (...args: unknown[]) => void): () => void {
   try {
     return ctx.on(event as 'session/event', listener as never);
@@ -93,19 +100,22 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
   const inflightKeys = new Map<string, Set<string>>();
 
   const rememberSession = (session: HostSessionLike): { actorId: string; rootId: string; title: string | null } => {
-    const meta = sessionMetaOf(session);
+    const meta = sessionMetaOf(ctx, session);
+    const previousRootId = meta ? tree.resolveRootId(meta.id) : null;
     if (meta) tree.remember(meta);
     const actorId = meta?.id ?? 'unknown';
     const parentId = session.header?.parentSession;
     if (parentId) {
       const sessions = resolveHostService<{ get?(id: string): HostSessionLike | undefined }>(ctx, 'sessions');
       const parent = sessions?.get?.(parentId);
-      const parentMeta = sessionMetaOf(parent);
+      const parentMeta = sessionMetaOf(ctx, parent);
       if (parentMeta) tree.remember(parentMeta);
     }
     const rootId = tree.resolveRootId(actorId);
+    if (previousRootId !== null && previousRootId !== rootId) workflow.migrateRoot(previousRootId, rootId);
     const rootMeta = tree.get(rootId);
-    const title = rootMeta?.title ?? sessionTitleOf(session) ?? queue.sessionTitleOf(rootId);
+    const ownTitle = actorId === rootId ? resolvedSessionTitleOf(ctx, session) : null;
+    const title = rootMeta?.title ?? ownTitle ?? queue.sessionTitleOf(rootId);
     return { actorId, rootId, title };
   };
 
@@ -121,6 +131,18 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
       workflow.setTitle(rootId, title);
     }
     workflow.touch(rootId);
+
+    if (type === 'session/title') {
+      const loggedTitle = sessionTitleEventOf(event);
+      if (loggedTitle) tree.setTitle(actorId, loggedTitle);
+      const title = tree.get(rootId)?.title ?? queue.sessionTitleOf(rootId);
+      if (title) {
+        queue.updateSessionTitle(rootId, title);
+        workflow.setTitle(rootId, title);
+      }
+      onWorkStatusChange();
+      return;
+    }
 
     if (type === 'user/message') {
       const source = (event.data as { source?: { kind?: unknown; callId?: unknown } } | undefined)?.source;
@@ -269,16 +291,6 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
       return;
     }
 
-    if (type === 'agent/inbox/spliced') {
-      const data = asRecord(event.data);
-      const inserted = Array.isArray(data?.inserted) ? data.inserted : [];
-      if (inserted.length > 0) {
-        workflow.noteInbox(rootId, `${actorId}:inbox`, true, title);
-        onWorkStatusChange();
-      }
-      return;
-    }
-
     if (type === 'turn/end') {
       const reason = (
         event.data as
@@ -335,7 +347,10 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
     const parentSessionId = stringField(record, 'parentSessionId');
     if (!runId || !parentSessionId) return;
     if (childId) {
+      const previousRootId = tree.resolveRootId(childId);
       tree.remember({ id: childId, parentSession: parentSessionId, origin: 'subagent' });
+      const childRootId = tree.resolveRootId(childId);
+      if (previousRootId !== childRootId) workflow.migrateRoot(previousRootId, childRootId);
     }
     const rootId = tree.resolveRootId(parentSessionId);
     workflow.beginHandle(rootId, 'subagent', runId, tree.get(rootId)?.title ?? null);
@@ -375,8 +390,6 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
         const agent = asRecord(asRecord(payload)?.agent);
         const session = asRecord(agent?.session) as HostSessionLike | undefined;
         if (session) rememberSession(session);
-        const rootId = tree.resolveRootId(actorId);
-        workflow.setAgentRunning(rootId, actorId, true, tree.get(rootId)?.title ?? null);
         onWorkStatusChange();
       }),
       listen(ctx, 'agent/disposed', (payload) => {
@@ -384,28 +397,28 @@ export function registerSessionWatch(deps: SessionWatchDeps): SessionWatchHandle
         if (!actorId) return;
         const rootId = tree.resolveRootId(actorId);
         workflow.setAgentRunning(rootId, actorId, false, tree.get(rootId)?.title ?? null);
-        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        workflow.clearInbox(rootId, actorId);
         onWorkStatusChange();
       }),
       listen(ctx, 'agent/inbox/inserted', (payload) => {
         const actorId = agentSessionId(payload);
         if (!actorId) return;
         const rootId = tree.resolveRootId(actorId);
-        workflow.noteInbox(rootId, `${actorId}:inbox`, true, tree.get(rootId)?.title ?? null);
+        workflow.noteInbox(rootId, inboxTokenOf(actorId, payload), true, tree.get(rootId)?.title ?? null);
         onWorkStatusChange();
       }),
       listen(ctx, 'agent/inbox/claimed', (payload) => {
         const actorId = agentSessionId(payload);
         if (!actorId) return;
         const rootId = tree.resolveRootId(actorId);
-        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        workflow.noteInbox(rootId, inboxTokenOf(actorId, payload), false);
         onWorkStatusChange();
       }),
       listen(ctx, 'agent/inbox/discarded', (payload) => {
         const actorId = agentSessionId(payload);
         if (!actorId) return;
         const rootId = tree.resolveRootId(actorId);
-        workflow.noteInbox(rootId, `${actorId}:inbox`, false);
+        workflow.noteInbox(rootId, inboxTokenOf(actorId, payload), false);
         onWorkStatusChange();
       }),
       listen(ctx, 'subagent/start', handleSubagentStart),

@@ -15,6 +15,21 @@ import type { HostLogger } from '../context.ts';
 import type { RouteResult } from '../routes/router.ts';
 import { gracefulQuitHelper } from './helper-quit.ts';
 
+/** 可由宿主控制 helper 的动作。 */
+export type HelperControlAction = 'show' | 'reset' | 'card';
+/** 控制动作的结果语义：applied 已作用于窗口，dispatched 仅确认派发给渲染层。 */
+export type HelperControlDelivery = 'applied' | 'dispatched';
+/** 控制结果；失败携带稳定错误码和可展示给设置页的文案。 */
+export type HelperControlResult =
+  | { readonly ok: true; readonly delivery: HelperControlDelivery }
+  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
+
+const MAX_CONTROL_RESPONSE_BYTES = 16 * 1024;
+
+function controlFailure(code: string, message: string): HelperControlResult {
+  return { ok: false, error: { code, message } };
+}
+
 /** 桌宠子进程启动参数。 */
 export interface HelperChildOptions {
   readonly electronBin: string;
@@ -27,6 +42,8 @@ export interface HelperChildOptions {
   readonly handshakeTimeoutMs?: number;
   /** bridge ready 后等待窗口可见的时限；缺省 30 秒。 */
   readonly windowTimeoutMs?: number;
+  /** 等待 helper 执行控制动作回执的时限；缺省 5 秒。 */
+  readonly controlTimeoutMs?: number;
 }
 
 interface BridgeReadyMessage {
@@ -49,8 +66,12 @@ export class HelperChild {
   private visible = false;
   loaded = false;
 
-  show(action: 'show' | 'reset' | 'card'): void {
-    this.child.stdin?.write(action + '\n');
+  /** 通过已握手 helper 的鉴权回环桥执行控制动作，不重试以免重复切换。 */
+  async control(action: HelperControlAction, signal?: AbortSignal): Promise<HelperControlResult> {
+    if (signal?.aborted) return controlFailure('control-aborted', '控制请求已取消');
+    if (this.stopping || !this.isAlive()) return controlFailure('helper-unavailable', '桌宠进程未运行');
+    if (this.port === null || !this.loaded) return controlFailure('helper-not-ready', '桌宠窗口尚未就绪');
+    return this.requestControl(action, this.port, signal);
   }
   private deadline: NodeJS.Timeout | undefined;
 
@@ -64,6 +85,7 @@ export class HelperChild {
   declare private readonly inFlight: Set<AbortController>;
   declare private readonly handshakeTimeoutMs: number;
   declare private readonly windowTimeoutMs: number;
+  declare private readonly controlTimeoutMs: number;
   declare private port: number | null;
   declare private stopping: boolean;
 
@@ -74,6 +96,7 @@ export class HelperChild {
     this.inFlight = new Set();
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 15_000;
     this.windowTimeoutMs = options.windowTimeoutMs ?? 30_000;
+    this.controlTimeoutMs = options.controlTimeoutMs ?? 5000;
     this.port = null;
     this.stopping = false;
 
@@ -88,11 +111,10 @@ export class HelperChild {
 
     this.child = spawn(options.electronBin, [join(options.helperDir, 'main.js')], {
       env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: false,
     });
 
-    this.child.stdin?.on('error', (error) => this.logger.warn?.(error.message));
     this.attachStreams(options.onUnexpectedExit);
     this.armTimeout(this.handshakeTimeoutMs, '通信握手', options.onUnexpectedExit);
   }
@@ -219,6 +241,83 @@ export class HelperChild {
     } finally {
       this.inFlight.delete(controller);
     }
+  }
+
+  private requestControl(
+    action: HelperControlAction,
+    port: number,
+    signal?: AbortSignal,
+  ): Promise<HelperControlResult> {
+    const body = Buffer.from(JSON.stringify({ action }), 'utf8');
+    return new Promise((resolve) => {
+      let settled = false;
+      let req: http.ClientRequest | null = null;
+      const finish = (result: HelperControlResult): void => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        resolve(result);
+      };
+      const onAbort = (): void => {
+        req?.destroy();
+        finish(controlFailure('control-aborted', '控制请求已取消'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/control',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': String(body.byteLength),
+            'x-pet-token': this.token,
+          },
+          timeout: this.controlTimeoutMs,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          res.on('data', (chunk: Buffer) => {
+            size += chunk.byteLength;
+            if (size <= MAX_CONTROL_RESPONSE_BYTES) chunks.push(chunk);
+          });
+          res.on('end', () => {
+            if (size > MAX_CONTROL_RESPONSE_BYTES) {
+              finish(controlFailure('helper-invalid-response', '桌宠控制响应过大'));
+              return;
+            }
+            let payload: { ok?: unknown; error?: { code?: unknown; message?: unknown } } | null = null;
+            try {
+              const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              if (parsed && typeof parsed === 'object') {
+                payload = parsed as { ok?: unknown; error?: { code?: unknown; message?: unknown } };
+              }
+            } catch {
+              /* 非 JSON 响应统一归为拒绝 */
+            }
+            if (res.statusCode === 200 && payload?.ok === true) {
+              const delivery = (payload as { delivery?: unknown }).delivery === 'dispatched' ? 'dispatched' : 'applied';
+              finish({ ok: true, delivery });
+              return;
+            }
+            const code = typeof payload?.error?.code === 'string' ? payload.error.code : 'helper-rejected';
+            const message =
+              typeof payload?.error?.message === 'string'
+                ? payload.error.message
+                : `桌宠控制失败 (HTTP ${res.statusCode ?? 0})`;
+            finish(controlFailure(code, message));
+          });
+        },
+      );
+      req.on('error', (error) => finish(controlFailure('helper-unreachable', `桌宠通信桥不可用：${error.message}`)));
+      req.on('timeout', () => {
+        req.destroy();
+        finish(controlFailure('helper-timeout', '桌宠控制请求超时'));
+      });
+      req.end(body);
+    });
   }
 
   private postResponse(id: number, result: RouteResult, attempt = 0): void {

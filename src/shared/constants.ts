@@ -25,6 +25,9 @@ export const PET_SIZE_PRESETS_PX = {
   large: 440,
 } as const;
 
+/** 宠物名称为空（未设置）时显示的默认名称。 */
+export const DEFAULT_PET_NAME = '大肥鱼';
+
 /** 长轮询单次最大挂起时间（毫秒）。 */
 export const STATE_POLL_MAX_WAIT_MS = 10_000;
 

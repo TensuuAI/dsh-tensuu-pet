@@ -78,6 +78,12 @@ function createTray(deps) {
         ],
       },
       {
+        label: '气泡模式（只留气泡）',
+        type: 'checkbox',
+        checked: menu.petBubbleMode,
+        click: (item) => deps.onUpdateConfig({ petBubbleMode: item.checked }),
+      },
+      {
         label: '提问/审批时自动展开卡片',
         type: 'checkbox',
         checked: menu.autoExpandCard,

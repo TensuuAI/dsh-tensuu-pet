@@ -6,7 +6,8 @@
  * @module @tensuuai/dsh-tensuu-pet/client
  */
 import { viewedRootSessionId, type ClientSessionList } from './active-session.ts';
-import { PACKAGE_ID, ROUTE_PREFIX } from '../shared/constants.ts';
+import { alignmentCapable, startSidebarAlignment } from './sidebar-projection.ts';
+import { DEFAULT_PET_NAME, PACKAGE_ID, ROUTE_PREFIX } from '../shared/constants.ts';
 import {
   PET_SIZE_MAX_PERCENT,
   PET_SIZE_MIN_PERCENT,
@@ -57,6 +58,8 @@ interface StatePollPayload {
 
 interface PetPanelConfig {
   enabled: boolean;
+  petBubbleMode: boolean;
+  petName: string;
   sizePx: number;
   badgeAlign: 'left' | 'center' | 'right';
   autoExpandCard: boolean;
@@ -97,9 +100,14 @@ const STRINGS = {
     retry: '重试启动',
     card: '切换交互卡片',
     appearance: '外观与窗口',
+    petBubbleMode: '气泡模式',
+    petBubbleModeHint: '隐藏鱼动画及其响应区域，仅保留状态气泡；卡片、菜单、点击气泡与拖动照常。',
     size: '桌宠尺寸',
     sizeHint: '100% 为默认大小。可拖动滑动条，或直接输入百分比。',
     sizePercent: '尺寸百分比',
+    petName: '宠物名称',
+    petNameHint: `用于空闲气泡；留空时显示“${DEFAULT_PET_NAME}”，最长 32 字。`,
+    petNamePlaceholder: `默认：${DEFAULT_PET_NAME}`,
     sizeSmall: '小',
     sizeMedium: '中',
     sizeLarge: '大',
@@ -148,9 +156,15 @@ const STRINGS = {
     retry: 'Retry launch',
     card: 'Toggle work card',
     appearance: 'Appearance and window',
+    petBubbleMode: 'Bubble mode',
+    petBubbleModeHint:
+      'Hide the pet animation and its hit area; keep the status bubble, cards, menus, bubble clicks, and dragging.',
     size: 'Pet size',
     sizeHint: '100% is the default size. Drag the slider or type a percentage.',
     sizePercent: 'Size percentage',
+    petName: 'Pet name',
+    petNameHint: `Shown on the idle bubble. Leave blank for "${DEFAULT_PET_NAME}"; up to 32 characters.`,
+    petNamePlaceholder: `Default: ${DEFAULT_PET_NAME}`,
     sizeSmall: 'Small',
     sizeMedium: 'Medium',
     sizeLarge: 'Large',
@@ -243,6 +257,8 @@ function asPanelConfig(raw: unknown): PetPanelConfig | null {
   const value = raw as Record<string, unknown>;
   return {
     enabled: value.enabled !== false,
+    petBubbleMode: value.petBubbleMode === true,
+    petName: typeof value.petName === 'string' ? value.petName : '',
     sizePx: Number(value.sizePx) || 340,
     badgeAlign: value.badgeAlign === 'left' || value.badgeAlign === 'center' ? value.badgeAlign : 'right',
     autoExpandCard: value.autoExpandCard === true,
@@ -374,6 +390,8 @@ function applyClient(ctx: ClientContext): void {
     let lastViewedRoot: string | null | undefined;
     const reportViewedRoot = async (): Promise<void> => {
       try {
+        // 严格对齐模式下已读由 DSH 主视图确认，旧版 active-session 轮询只留给兼容模式。
+        if (alignmentCapable(ctx)) return;
         const service = ctx.get('sessions');
         const listed = typeof service?.list === 'function' ? service.list() : service?.sessions;
         const rootId = viewedRootSessionId(
@@ -404,6 +422,7 @@ function applyClient(ctx: ClientContext): void {
     window.addEventListener('blur', onViewChange);
     void pollLoop();
     void reportViewedRoot();
+    const stopSidebarAlignment = startSidebarAlignment(ctx, ROUTE_PREFIX);
 
     return () => {
       disposed = true;
@@ -413,6 +432,7 @@ function applyClient(ctx: ClientContext): void {
       window.removeEventListener('focus', onViewChange);
       window.removeEventListener('blur', onViewChange);
       controller.abort();
+      stopSidebarAlignment();
     };
   }, 'tensuu-pet: headless client jump bridge');
 }
@@ -424,8 +444,11 @@ function PetSettings(React: ReactApi) {
     const [status, setStatus] = React.useState<string>(t.connecting);
     const [config, setConfig] = React.useState<PetPanelConfig | null>(null);
     const [busy, setBusy] = React.useState(false);
+    const [actionError, setActionError] = React.useState<string | null>(null);
     const [saveState, setSaveState] = React.useState<'idle' | 'saved' | 'failed'>('idle');
     const [intervalDraft, setIntervalDraft] = React.useState('18');
+    const [nameDraft, setNameDraft] = React.useState('');
+    const editingName = React.useRef(false);
     const [sizePercentDraft, setSizePercentDraft] = React.useState('100');
     const [sizeSliderPercent, setSizeSliderPercent] = React.useState(100);
     const editingInterval = React.useRef(false);
@@ -451,6 +474,7 @@ function PetSettings(React: ReactApi) {
         const next = asPanelConfig(await response.json());
         if (!next) throw new Error('invalid config');
         setConfig(next);
+        if (!editingName.current) setNameDraft(next.petName);
         if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
         if (!editingSize.current) {
           const percent = sizePxToPercent(next.sizePx);
@@ -480,6 +504,7 @@ function PetSettings(React: ReactApi) {
         const next = asPanelConfig(payload.config ?? payload);
         if (next) {
           setConfig(next);
+          if (!editingName.current) setNameDraft(next.petName);
           if (!editingInterval.current) setIntervalDraft(String(next.idleAnimationIntervalSec));
           if (!editingSize.current) {
             const percent = sizePxToPercent(next.sizePx);
@@ -500,16 +525,18 @@ function PetSettings(React: ReactApi) {
 
     async function runAction(action: string): Promise<void> {
       setBusy(true);
+      setActionError(null);
       try {
         const response = await fetch(`${ROUTE_PREFIX}/desktop`, {
           method: 'POST',
           headers: { 'x-pet-control': '1' },
           body: action,
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        setStatus(String((await response.json()).status ?? t.connectFailed));
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+        setStatus(String(payload?.status ?? t.connectFailed));
       } catch (error) {
-        setStatus(`${t.connectFailed}：${String(error)}`);
+        setActionError(`${t.connectFailed}：${String(error)}`);
       } finally {
         setBusy(false);
       }
@@ -630,6 +657,13 @@ function PetSettings(React: ReactApi) {
       }, 160);
     };
 
+    const commitName = () => {
+      editingName.current = false;
+      const trimmed = nameDraft.trim().slice(0, 32);
+      if (config && trimmed !== config.petName) void patchConfig({ petName: trimmed });
+      else setNameDraft(trimmed);
+    };
+
     const segments = (value: number, onChange: (next: number) => void) =>
       h(
         'div',
@@ -741,7 +775,8 @@ function PetSettings(React: ReactApi) {
       );
     }
 
-    const failed = /失败|退出|failed|exit/i.test(status);
+    const failed = Boolean(actionError) || /失败|退出|failed|exit/i.test(status);
+    const shownStatus = actionError ?? status;
     return h(
       'section',
       { 'data-pet-settings': 'yes', 'data-pet-save-state': saveState, style: pageStyle },
@@ -767,7 +802,7 @@ function PetSettings(React: ReactApi) {
           row(
             [
               h('div', { key: 'name', style: titleStyle }, t.status),
-              h('p', { key: 'detail', style: detailStyle, role: 'status' }, status),
+              h('p', { key: 'detail', style: detailStyle, role: 'status' }, shownStatus),
             ],
             null,
             true,
@@ -789,6 +824,43 @@ function PetSettings(React: ReactApi) {
         h(
           'div',
           { style: cardStyle },
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.petBubbleMode),
+              h('p', { key: 'detail', style: detailStyle }, t.petBubbleModeHint),
+            ],
+            toggle(
+              'petBubbleMode',
+              t.petBubbleMode,
+              config.petBubbleMode,
+              (value) => void patchConfig({ petBubbleMode: value }),
+            ),
+            true,
+          ),
+          row(
+            [
+              h('div', { key: 'name', style: titleStyle }, t.petName),
+              h('p', { key: 'detail', style: detailStyle }, t.petNameHint),
+            ],
+            h('input', {
+              type: 'text',
+              maxLength: 64,
+              value: nameDraft,
+              disabled: busy,
+              placeholder: t.petNamePlaceholder,
+              'aria-label': t.petName,
+              'data-pet-name-input': 'yes',
+              onFocus: () => {
+                editingName.current = true;
+              },
+              onChange: (event: { target: { value: string } }) => setNameDraft(event.target.value),
+              onKeyDown: (event: { key: string; currentTarget: { blur: () => void } }) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              },
+              onBlur: commitName,
+              style: fieldStyle,
+            }),
+          ),
           row(
             [
               h('div', { key: 'name', style: titleStyle }, t.size),
@@ -829,7 +901,6 @@ function PetSettings(React: ReactApi) {
               }),
               h('span', { style: hintStyle }, '%'),
             ),
-            true,
           ),
           h(
             'div',

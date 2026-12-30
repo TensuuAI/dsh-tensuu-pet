@@ -3,7 +3,8 @@
  * @module @tensuuai/dsh-tensuu-pet/host/session/filters
  */
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions';
-import type { HostSessionLike } from '../context.ts';
+import type { HostContext, HostSessionLike, HostSessionTitleService } from '../context.ts';
+import { resolveHostService } from '../context.ts';
 
 /** 回复文本缓存上限（字符数），用于完成通知正文摘要。 */
 const MAX_ASSISTANT_REPLY_CHARS = 2000;
@@ -34,6 +35,30 @@ export function sessionIdOf(session: HostSessionLike | undefined): string {
 export function sessionTitleOf(session: HostSessionLike | undefined): string | null {
   const raw = session?.header?.title;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+/** 读取一条 `session/title` 日志事件中的标题文本；非该事件或空白返回 null。 */
+export function sessionTitleEventOf(event: Record<string, unknown>): string | null {
+  if (event.type !== 'session/title') return null;
+  const raw = (event.data as { title?: unknown } | undefined)?.title;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+/**
+ * 按最新语义解析单个会话对象的标题：可选 `sessionTitle` 服务的日志快照优先于
+ * `header.title`；旧版宿主没有该服务时保持 header 行为不变。
+ *
+ * 服务的 `get` 经会话投影折叠日志，要求会话暴露 `readonlyView`；不具备该视图的
+ * 会话对象（如插件合成的会话事件）跳过服务读取，避免击穿观察器。
+ */
+export function resolvedSessionTitleOf(ctx: HostContext, session: HostSessionLike | undefined): string | null {
+  if (!session) return null;
+  const service = resolveHostService<HostSessionTitleService>(ctx, 'sessionTitle');
+  const readable = typeof service?.get === 'function' && typeof session.readonlyView === 'function';
+  const snapped = readable ? service.get?.(session) : undefined;
+  const logged = typeof snapped?.title === 'string' ? snapped.title.trim() : '';
+  if (logged) return logged;
+  return sessionTitleOf(session);
 }
 
 /** 判断一条 `user/message` 事件是否来自定时自动化投递。 */

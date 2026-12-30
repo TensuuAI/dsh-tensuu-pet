@@ -74,6 +74,8 @@ Captured from the live transparent Electron desktop window connected to a Cordis
 - **Unified Root-Session Workflow & Four Stacked Badges**: Subagent and nested-subagent events roll up to the visible root; `side` and `rewind` stay separate. If a parent turn ends while a child is still running, the root stays **Running** and does not announce completion early. After the whole tree is idle, a **4s** settle window must pass before the root becomes **Done** or **Error** and sends one notification. Opening or focusing that session, or receiving a real user message, clears unread. A subagent error only flashes **Running** briefly; it does not create an **Error** unread or a completion/error alert. Four counters stack above the bubble: `Waiting` / `Done` / `Error` / `Running` (`待处理` / `已完成` / `有异常` / `处理中`). Opening the work card hides the badges so they do not cover the close button.
 - **Badge and Status-Bubble Alignment (`badgeAlign`)**: `right` (default) keeps the current right-side placement; `center` aligns to the character animation midline; `left` mirrors the right placement across that same midline. Thinking, working, completed, error, and waiting-approval bubbles move together with the four badges.
 - **Native OS Notifications & One-Click Session Jump**: Sends native notifications on questions, approvals, completion, errors, and truncation; pairs with a tiny zero-DOM client bridge (`lib/client.js`) so clicking "Jump to session" or a notification brings DSH forward and opens the originating session.
+- **Bubble Mode**: hides the fish animation and its hit area while keeping the status bubble, cards, menus, bubble clicks, and dragging, for low-distraction always-on use.
+- **0.4 Sidebar Projection Alignment and Fallback**: on hosts that expose the 0.4 session-status sources, the main-window client submits a sidebar projection from public state (source instance, seq, and the waiting / running / error-unread / completed-unread counts) and the host shows alignment badges from it. Strict-alignment hosts hide the counts as soon as the first frame is not ready and do not fall back to legacy event-chain counts; a ready projection also hides after 24 seconds without a new frame, and the counts reappear once a usable projection returns. Only hosts without strict alignment keep the legacy event-chain mode.
 
 ---
 
@@ -195,7 +197,7 @@ All **115 transparent 640×360 VP9-Alpha `.webm` animations** are bundled with t
 
 ## Install
 
-Requires **Node.js `>= 22.12.0`** and **DeepSeek Harness `>= 0.3.0-rc.2 < 0.4.0`**.
+Requires **Node.js `>= 22.12.0`** and **DeepSeek Harness `>=0.3.0-rc.2 <0.4.0 || ^0.4.0-rc.1`**.
 
 ```bash
 # DSH Web profile
@@ -219,7 +221,7 @@ Restart DSH after installation (or install `@tensuuai/dsh-tensuu-pet` directly f
 The DSH settings page section **Tensuu Pet** is grouped into cards:
 
 - **Status**: current state, plus Show pet, Reset position, Restart pet, and Toggle work card
-- **Appearance and window**: size slider, percentage input, `Small` / `Medium` / `Large` presets, badge alignment (`Left` / `Center` / `Right`), always-on-top, hide-on-fullscreen, and system tray
+- **Appearance and window**: bubble mode toggle, pet name input, size slider, percentage input, `Small` / `Medium` / `Large` presets, badge alignment (`Left` / `Center` / `Right`), always-on-top, hide-on-fullscreen, and system tray
 - **Alerts and interaction**: auto-open cards, system notifications, click sound, and ignore scheduled turns
 - **Idle animation**: random idle actions and idle interval
 
@@ -232,6 +234,8 @@ While a card or the context menu is open, clicking blank space outside the panel
 | Field                      | Default | Meaning                                                                      |
 | -------------------------- | ------- | ---------------------------------------------------------------------------- |
 | `enabled`                  | `true`  | Whether to launch the desktop pet                                            |
+| `petBubbleMode`            | `false` | Bubble mode: hides the fish animation; keeps the bubble, cards, menus, and dragging      |
+| `petName`                  | ``      | Pet name on the idle bubble; blank falls back to the built-in default name               |
 | `sizePx`                   | `340`   | Display width, from 180 to 640; the settings panel treats 100% as 340px      |
 | `badgeAlign`               | `right` | Horizontal alignment of the status bubble and four badges: `right` stays put, `center` follows the character midline, `left` mirrors the right placement |
 | `autoExpandCard`           | `false` | Whether a new question or approval opens the card automatically              |
@@ -244,7 +248,7 @@ While a card or the context menu is open, clicking blank space outside the panel
 | `trayEnabled`              | `true`  | Whether to show the system tray icon; can be toggled at runtime              |
 | `automationSilent`         | `false` | Whether turns triggered by scheduled tasks are ignored                       |
 
-These persisted fields are not shown in the settings panel and are not wired at runtime yet: `petName`, `corner`, `marginXPx`, `marginYPx`, `confineToScreen`, `revealScheme`.
+These persisted fields are not shown in the settings panel and are not wired at runtime yet: `corner`, `marginXPx`, `marginYPx`, `confineToScreen`, `revealScheme`.
 
 Fullscreen detection limits: Windows reads the foreground window rectangle. Linux needs `xdotool` and a window manager that exposes the active window; if detection fails, the pet stays visible. macOS does not currently detect foreground fullscreen, so the pet stays visible.
 

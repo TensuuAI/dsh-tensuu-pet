@@ -68,6 +68,8 @@ if (trayPlatform(process.platform).hideDock && app.dock) {
 
 /** @type {BrowserWindow | null} */
 let mainWin = null;
+/** @type {((action: string) => { ok: boolean; delivery?: string; error?: { code: string; message: string } }) | null} */
+let controlAction = null;
 let trayCtrl = null;
 let latestConfig = {};
 let interactiveRects = [];
@@ -100,6 +102,7 @@ function shutdown() {
   instanceLock?.release();
   trayCtrl?.destroy();
   bridge.close();
+  controlAction = null;
   if (mainWin && !mainWin.isDestroyed()) mainWin.destroy();
   app.exit(0);
 }
@@ -111,7 +114,15 @@ process.stderr.on('error', (err) => {
   if (isBrokenPipeError(err)) shutdown();
 });
 
-const bridge = createBridge({ token: BRIDGE_TOKEN, onQuit: shutdown });
+function helperNotReady() {
+  return { ok: false, error: { code: 'helper-not-ready', message: '桌宠窗口尚未就绪' } };
+}
+
+const bridge = createBridge({
+  token: BRIDGE_TOKEN,
+  onQuit: shutdown,
+  onControl: (action) => (controlAction ? controlAction(action) : helperNotReady()),
+});
 
 function applyIgnoreMouse(nextIgnore) {
   if (!mainWin || mainWin.isDestroyed() || nextIgnore === isIgnoringMouse) return;
@@ -200,18 +211,6 @@ function createWindow() {
   isIgnoringMouse = true;
 
   const win = mainWin;
-  require('node:readline')
-    .createInterface({ input: process.stdin })
-    .on('line', (action) => {
-      if (win.isDestroyed() || !['show', 'reset', 'card'].includes(action)) return;
-      if (action === 'reset') {
-        win.setBounds(resetWindowBounds(screen.getPrimaryDisplay().workArea), false);
-      }
-      if (win.isMinimized()) win.restore();
-      win.showInactive();
-      if (action === 'card') win.webContents.send('pet:tray-action', { action: 'toggle-card' });
-      reportWindow();
-    });
   let loaded = false;
   let previous;
   function reportWindow() {
@@ -231,6 +230,15 @@ function createWindow() {
     previous = visible;
     process.stdout.write(`TENSUU_WINDOW:${JSON.stringify({ visible, loaded, bounds: b })}\n`);
   }
+  controlAction = (action) => {
+    if (win.isDestroyed() || win.webContents.isDestroyed() || !loaded) return helperNotReady();
+    if (action === 'reset') win.setBounds(resetWindowBounds(screen.getPrimaryDisplay().workArea), false);
+    if (win.isMinimized()) win.restore();
+    win.showInactive();
+    if (action === 'card') win.webContents.send('pet:tray-action', { action: 'toggle-card' });
+    reportWindow();
+    return { ok: true, delivery: action === 'card' ? 'dispatched' : 'applied' };
+  };
   for (const event of ['show', 'hide', 'move', 'restore', 'minimize']) win.on(event, reportWindow);
   screen.on('display-removed', reportWindow);
   screen.on('display-metrics-changed', reportWindow);

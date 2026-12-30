@@ -31,6 +31,8 @@ export interface HostSessionHeaderLike {
 export interface HostSessionLike {
   readonly id?: string;
   readonly header?: HostSessionHeaderLike | null;
+  /** 0.4.0 起的日志只读视图；存在时 `sessionTitle.get` 才可安全折叠。 */
+  readonlyView?: () => unknown;
 }
 
 /** DSH 宿主活体 Agent 的最小视图。 */
@@ -39,7 +41,13 @@ export interface HostAgentLike {
   readonly session?: HostSessionLike | null;
 }
 
-/** DSH 宿主 `webServer` 服务的最小视图。 */
+/** DSH 宿主路由放行后附带的已认证 Peer 最小视图。 */
+export interface HostPeerLike {
+  readonly id?: string;
+  readonly principal?: { readonly kind?: string };
+}
+
+/** DSH 宿主 `webServer` 服务的最小视图（0.4 起 handler 第三参数携带已认证 Peer）。 */
 export interface HostWebServer {
   readonly port?: number;
   getOrigin?(): string;
@@ -47,8 +55,13 @@ export interface HostWebServer {
     readonly kind: 'prefix' | 'exact';
     readonly path: string;
     readonly auth?: 'required' | 'none';
-    readonly handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+    readonly handler: (req: IncomingMessage, res: ServerResponse, peer?: HostPeerLike) => void | Promise<void>;
   }): () => void;
+}
+
+/** DSH 宿主 `clientModules` 服务的最小视图：查询客户端插件图。 */
+export interface HostClientModulesService {
+  clientPath?(entryId: string): string | undefined;
 }
 
 /** DSH 宿主 `userQuestions` 服务的最小视图。 */
@@ -68,6 +81,13 @@ export interface HostSessionsService {
   list?(): readonly HostSessionLike[];
 }
 
+/** DSH 宿主 `sessionTitle` 服务的最小视图（0.4.0-rc.1 起可选提供）。 */
+export interface HostSessionTitleService {
+  get?(session: HostSessionLike): { readonly title?: string } | undefined;
+  rename?(session: HostSessionLike, title: string): unknown;
+  refresh?(session: HostSessionLike, signal?: AbortSignal): Promise<unknown>;
+}
+
 /** DSH 宿主 `connection` 服务的最小视图（用于拼接已鉴权站点地址）。 */
 export interface HostConnectionService {
   authenticatedUrl?(origin: string): string;
@@ -85,7 +105,9 @@ export interface HostContext {
   readonly userQuestions?: HostUserQuestionsService;
   readonly agents?: HostAgentsService;
   readonly sessions?: HostSessionsService;
+  readonly sessionTitle?: HostSessionTitleService;
   readonly connection?: HostConnectionService;
+  readonly clientModules?: HostClientModulesService;
   logger?(name: string): HostLogger;
   get?<T = unknown>(name: string): T | undefined;
   effect(callback: () => (() => void) | void, label?: string): () => void;

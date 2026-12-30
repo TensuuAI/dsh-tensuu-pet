@@ -10,6 +10,7 @@ function trayMenuState(cfg) {
     sizeSmall: sizePx <= 280,
     sizeMedium: sizePx > 280 && sizePx < 400,
     sizeLarge: sizePx >= 400,
+    petBubbleMode: cfg?.petBubbleMode === true,
     autoExpandCard: Boolean(cfg?.autoExpandCard),
     notificationsEnabled: cfg?.notificationsEnabled !== false,
     clickSoundEnabled: cfg?.clickSoundEnabled !== false,

@@ -629,6 +629,19 @@ body {
   transform: translateX(-50%) translateY(var(--drag-align-y, 0px));
 }
 
+/* 气泡模式：鱼舞台只占 flex 槽位，气泡回落到底部，鱼自身视觉与命中区域由渲染层关闭。 */
+.pet-stage.bubble-mode {
+  margin: 0;
+  width: 0 !important;
+  height: 0 !important;
+  transition: none;
+}
+
+.pet-stage.bubble-mode .attention-ring,
+.pet-stage.bubble-mode .pet-corner-badge {
+  display: none !important;
+}
+
 .attention-ring {
   position: absolute;
   inset: -4px;

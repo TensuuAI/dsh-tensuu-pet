@@ -8,7 +8,7 @@ import type { HostLogger } from '../context.ts';
 import { helperRuntimeDir, PACKAGE_ROOT } from '../paths.ts';
 import type { RouteResult } from '../routes/router.ts';
 import { ensureElectron } from './electron-download.ts';
-import { HelperChild } from './helper-child.ts';
+import { HelperChild, type HelperControlResult } from './helper-child.ts';
 import { HelperRestartPolicy } from './helper-restart.ts';
 
 /** 启动器依赖。 */
@@ -43,14 +43,19 @@ export class DesktopPetLauncher {
     return this.child ? '窗口启动中' : '正在准备 Electron';
   }
 
-  async control(action: string): Promise<void> {
-    if (!this.enabled) return;
-    if (action === 'show' || action === 'reset' || action === 'card') this.child?.show(action);
-    if (action !== 'restart') return;
+  /** 执行控制动作；show/reset/card 经鉴权回环桥发给已就绪 helper，失败返回明确错误。 */
+  async control(action: string, signal?: AbortSignal): Promise<HelperControlResult> {
+    if (!this.enabled) return { ok: false, error: { code: 'launcher-disabled', message: '桌宠未启用' } };
+    if (action === 'show' || action === 'reset' || action === 'card') {
+      if (!this.child) return { ok: false, error: { code: 'helper-unavailable', message: '桌宠尚未启动' } };
+      return this.child.control(action, signal);
+    }
+    if (action !== 'restart') return { ok: false, error: { code: 'invalid-action', message: '不支持的控制动作' } };
     const stopped = this.stop();
     const generation = this.generation;
     await stopped;
     if (this.generation === generation) this.start();
+    return { ok: true, delivery: 'applied' };
   }
   declare private enabled: boolean;
 

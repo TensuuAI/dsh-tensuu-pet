@@ -127,6 +127,34 @@ export class RootWorkflowStore {
     this.onChange?.();
   }
 
+  migrateRoot(fromRootId: string, toRootId: string): boolean {
+    if (fromRootId === toRootId) return false;
+    const source = this.roots.get(fromRootId);
+    if (!source) return false;
+    const target = this.roots.get(toRootId);
+    if (!target) {
+      this.cancelSettle(source);
+      this.roots.delete(fromRootId);
+      source.sessionId = toRootId;
+      source.rootTurnOpen = false;
+      source.title = null;
+      source.outcome = null;
+      source.unread = false;
+      source.reactivated = false;
+      source.generation = 1;
+      source.notifiedGeneration = 0;
+      this.roots.set(toRootId, source);
+      this.afterLivenessChange(source);
+      return true;
+    }
+    this.mergeRoot(target, source);
+    this.cancelSettle(source);
+    this.cancelFlash(source);
+    this.roots.delete(fromRootId);
+    this.afterLivenessChange(target);
+    return true;
+  }
+
   /** 缓存根会话最近一段助手回复，供完成通知摘要。 */
   setReply(sessionId: string, text: string): void {
     this.replies.set(sessionId, text);
@@ -134,8 +162,18 @@ export class RootWorkflowStore {
 
   /** 标记提问/审批等待；waiting 桶优先于处理中。 */
   setWaiting(sessionId: string, waiting: boolean, title?: string | null, task?: string | null): void {
+    const prev = this.roots.get(sessionId);
+    const prevTitle = prev?.title ?? null;
     const root = this.ensure(sessionId, title);
-    if (root.waiting === waiting && (!waiting || !task || root.task === task)) return;
+    const titleChanged = prev !== undefined && prevTitle !== root.title;
+    if (root.waiting === waiting && (!waiting || !task || root.task === task)) {
+      // waiting 与任务都未变时标题仍可能已刷新：把新标题落进展示快照。
+      if (titleChanged) {
+        this.recompute();
+        this.onChange?.();
+      }
+      return;
+    }
     root.waiting = waiting;
     if (waiting) {
       this.cancelSettle(root);
@@ -193,13 +231,18 @@ export class RootWorkflowStore {
 
   /** 记录代理 running / idle。 */
   setAgentRunning(rootId: string, actorId: string, running: boolean, title?: string | null): void {
-    const root = this.ensure(rootId, title);
     if (running) {
+      const root = this.ensure(rootId, title);
       root.runningAgents.add(actorId);
       this.noteActivity(root, root.transient === 'waiting' ? 'waiting' : 'working', root.task);
       return;
     }
-    root.runningAgents.delete(actorId);
+    const root = this.roots.get(rootId);
+    if (!root) return;
+    const removed = root.runningAgents.delete(actorId);
+    const clearedHold = root.runningAgents.size === 0 && root.holdRunning;
+    if (clearedHold) root.holdRunning = false;
+    if (!removed && !clearedHold) return;
     this.afterLivenessChange(root);
   }
 
@@ -250,14 +293,28 @@ export class RootWorkflowStore {
 
   /** 收件箱出现待领取消息：视为即将唤醒，保持处理中。 */
   noteInbox(rootId: string, token: string, pending: boolean, title?: string | null): void {
-    const root = this.ensure(rootId, title);
     if (pending) {
+      const root = this.ensure(rootId, title);
       root.inbox.add(token);
-      this.noteActivity(root, root.transient === 'waiting' ? 'waiting' : 'thinking', root.task);
+      this.noteActivity(root, root.transient === 'waiting' ? 'waiting' : 'thinking', root.task, false);
       return;
     }
-    root.inbox.delete(token);
+    const root = this.roots.get(rootId);
+    if (!root || !root.inbox.delete(token)) return;
     this.afterLivenessChange(root);
+  }
+
+  clearInbox(rootId: string, actorId: string): void {
+    const root = this.roots.get(rootId);
+    if (!root) return;
+    const prefix = `${actorId}:`;
+    let removed = false;
+    for (const token of [...root.inbox]) {
+      if (!token.startsWith(prefix)) continue;
+      root.inbox.delete(token);
+      removed = true;
+    }
+    if (removed) this.afterLivenessChange(root);
   }
 
   /** 子代理异常只做短暂视觉提示，不进入异常未读。 */
@@ -374,6 +431,40 @@ export class RootWorkflowStore {
     return total;
   }
 
+  private mergeRoot(target: RootRecord, source: RootRecord): void {
+    if (target.task === null) target.task = source.task;
+    if (target.progressTask === null) target.progressTask = source.progressTask;
+    for (const actor of source.openTurns) target.openTurns.add(actor);
+    for (const actor of source.runningAgents) target.runningAgents.add(actor);
+    for (const [actor, count] of source.inflight) {
+      target.inflight.set(actor, (target.inflight.get(actor) ?? 0) + count);
+    }
+    for (const jobId of source.jobs) target.jobs.add(jobId);
+    for (const workflowId of source.workflows) target.workflows.add(workflowId);
+    for (const runId of source.subagentRuns) target.subagentRuns.add(runId);
+    for (const token of source.inbox) target.inbox.add(token);
+    target.waiting = target.waiting || source.waiting;
+    target.updatedAtMs = Math.max(target.updatedAtMs, source.updatedAtMs);
+    target.holdRunning = target.holdRunning || source.holdRunning;
+    if (source.flashUntilMs > target.flashUntilMs) {
+      this.cancelFlash(target);
+      target.flashUntilMs = source.flashUntilMs;
+    }
+    if (source.waiting) target.transient = 'waiting';
+    else if (target.transient === 'thinking' && source.transient !== 'thinking') target.transient = source.transient;
+    this.armFlashTimer(target);
+  }
+
+  private armFlashTimer(root: RootRecord): void {
+    if (root.flashTimer || root.flashUntilMs <= this.nowMs()) return;
+    const timer = setTimeout(() => {
+      root.flashTimer = null;
+      this.endFlash(root.sessionId);
+    }, root.flashUntilMs - this.nowMs());
+    timer.unref?.();
+    root.flashTimer = timer;
+  }
+
   private isLive(root: RootRecord): boolean {
     return (
       root.openTurns.size > 0 ||
@@ -387,13 +478,13 @@ export class RootWorkflowStore {
     );
   }
 
-  private noteActivity(root: RootRecord, transient: WorkStatusState, task?: string | null): void {
+  private noteActivity(root: RootRecord, transient: WorkStatusState, task?: string | null, hold = true): void {
     this.cancelSettle(root);
     if (root.unread) {
       this.withdrawUnread(root);
       root.reactivated = true;
     }
-    root.holdRunning = true;
+    if (hold) root.holdRunning = true;
     if (root.waiting) {
       root.transient = 'waiting';
       this.bump(root);
@@ -426,7 +517,7 @@ export class RootWorkflowStore {
       return;
     }
     if (root.outcome) {
-      this.armSettle(root);
+      if (!root.unread) this.armSettle(root);
       this.bump(root);
       return;
     }

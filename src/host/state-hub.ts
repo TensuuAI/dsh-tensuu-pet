@@ -7,6 +7,7 @@ import type { PetConfig } from '../shared/config.ts';
 import type { PendingInteraction } from '../shared/interaction.ts';
 import type { DesktopNotificationPayload } from '../shared/notify.ts';
 import { emptyWorkStatusSnapshot, type WorkStatusSnapshot } from '../shared/work-status.ts';
+import type { SidebarAlignmentSnapshot } from '../shared/sidebar-alignment.ts';
 
 /** 单个状态段：每次写入递增 counter，消费端只按 counter 判定是否变化。 */
 export interface StateLeaf<T> {
@@ -29,6 +30,7 @@ export interface HubStateSnapshot {
     readonly pendingQueue: StateLeaf<readonly PendingInteraction[]>;
     readonly notify: StateLeaf<DesktopNotificationPayload | null>;
     readonly focusSession: StateLeaf<FocusSessionSignal | null>;
+    readonly sidebarAlignment: StateLeaf<SidebarAlignmentSnapshot | null>;
   };
 }
 
@@ -48,6 +50,7 @@ export class StateHub {
   declare private pendingQueueLeaf: StateLeaf<readonly PendingInteraction[]>;
   declare private notifyLeaf: StateLeaf<DesktopNotificationPayload | null>;
   declare private focusSessionLeaf: StateLeaf<FocusSessionSignal | null>;
+  declare private sidebarAlignmentLeaf: StateLeaf<SidebarAlignmentSnapshot | null>;
   declare private readonly waiters: Set<PollWaiter>;
   declare private flushScheduled: boolean;
   declare private disposed: boolean;
@@ -62,6 +65,7 @@ export class StateHub {
     this.pendingQueueLeaf = { counter: 1, data: [] };
     this.notifyLeaf = { counter: 0, data: null };
     this.focusSessionLeaf = { counter: 0, data: null };
+    this.sidebarAlignmentLeaf = { counter: 0, data: null };
     this.waiters = new Set();
     this.flushScheduled = false;
     this.disposed = false;
@@ -77,6 +81,7 @@ export class StateHub {
         pendingQueue: this.pendingQueueLeaf,
         notify: this.notifyLeaf,
         focusSession: this.focusSessionLeaf,
+        sidebarAlignment: this.sidebarAlignmentLeaf,
       },
     };
   }
@@ -122,6 +127,12 @@ export class StateHub {
   /** 发布跳转指定 DSH 会话的请求。 */
   publishFocusSession(sessionId: string, nowMs = Date.now()): void {
     this.focusSessionLeaf = { counter: this.bump(), data: { sessionId, requestedAtMs: nowMs } };
+    this.scheduleFlush();
+  }
+
+  /** 发布侧栏对齐投影（null 表示尚未有桌面主窗口接入）。 */
+  publishSidebarAlignment(snapshot: SidebarAlignmentSnapshot | null): void {
+    this.sidebarAlignmentLeaf = { counter: this.bump(), data: snapshot };
     this.scheduleFlush();
   }
 

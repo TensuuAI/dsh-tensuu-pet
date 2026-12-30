@@ -23,7 +23,7 @@ interface SessionGroup {
 
 interface CardModel {
   WorkCardView: new (
-    container: null,
+    container: unknown,
     callbacks: {
       onClose: () => void;
       onRerender: () => void;
@@ -540,7 +540,7 @@ describe('card view 会话标签模型', () => {
     assert.equal(sessionTabLabel(groups[1]!, 1), '[2] 审批 · 会话二');
   });
 
-  it('混合类型写待办，单条标签不带条数，空标题回退会话序号', () => {
+  it('混合类型写待办，单条标签不带条数，空标题回退未命名会话', () => {
     const queue = new InteractionQueue(() => undefined);
     addQuestion(queue, {
       id: 'm1q',
@@ -565,7 +565,128 @@ describe('card view 会话标签模型', () => {
     const groups = groupInteractionsBySession(queue.list());
     assert.equal(groups.length, 2);
     assert.equal(sessionTabLabel(groups[0]!, 0), '[1] 待办 · 2 项 · 混合会话');
-    assert.equal(sessionTabLabel(groups[1]!, 1), '[2] 提问 · 会话 2');
+    assert.equal(sessionTabLabel(groups[1]!, 1), '[2] 提问 · 未命名会话');
+  });
+
+  it('卡片顶栏标题与空工作状态根标题不再回退会话 ID，空标题显示未命名会话', () => {
+    const queue = new InteractionQueue(() => undefined);
+    addQuestion(queue, {
+      id: 'u1',
+      sessionId: 'u-root',
+      sessionTitle: null,
+      mode: 'foreground',
+      createdAtMs: 1,
+      text: '继续吗',
+      header: '确认',
+    });
+    const groups = groupInteractionsBySession(queue.list());
+    assert.equal(sessionTabLabel(groups[0]!, 0), '[1] 提问 · 未命名会话');
+
+    const requireCard = createRequire(import.meta.url);
+    const cardModule = requireCard('../../../runtime/electron-helper/renderer/card-view.js') as {
+      WorkCardView: new (
+        container: unknown,
+        callbacks: Record<string, () => void>,
+      ) => { render: (state: unknown) => void };
+    };
+    const elements: Array<{ className: string; text: string }> = [];
+    const documentLike = {
+      createElement(tag: string) {
+        const node: {
+          tagName: string;
+          className: string;
+          children: unknown[];
+          dataset: Record<string, string>;
+          style: Record<string, string>;
+          type?: string;
+          innerHTML: string;
+          appendChild: (child: unknown) => void;
+          addEventListener: () => undefined;
+          setAttribute: () => undefined;
+          focus: () => undefined;
+          textContent: string;
+        } = {
+          tagName: tag.toUpperCase(),
+          className: '',
+          children: [],
+          dataset: {},
+          style: {},
+          innerHTML: '',
+          appendChild(child: unknown) {
+            node.children.push(child);
+          },
+          addEventListener: () => undefined,
+          setAttribute: () => undefined,
+          focus: () => undefined,
+          textContent: '',
+        };
+        Object.defineProperty(node, 'textContent', {
+          set(value: string) {
+            elements.push({ className: node.className, text: value });
+          },
+          get: () => '',
+        });
+        return node;
+      },
+    };
+    const globalDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = documentLike;
+    try {
+      const container = documentLike.createElement('section');
+      const card = new cardModule.WorkCardView(container, {
+        onClose: () => undefined,
+        onRerender: () => undefined,
+      });
+      card.render({
+        pendingQueue: queue.list().map((item) => ({ ...item, rootSessionId: 'u-root', rootSessionTitle: null })),
+        workStatus: { state: null, sessionTitle: null, task: null, sessionId: null, roots: [] },
+      });
+      const pendingTitles = elements
+        .filter((row) => row.className.includes('card-session-title'))
+        .map((row) => row.text);
+      assert.deepEqual(pendingTitles, ['未命名会话'], '顶栏标题不再显示会话 ID');
+      elements.length = 0;
+
+      const emptyContainer = documentLike.createElement('section');
+      const emptyCard = new cardModule.WorkCardView(emptyContainer, {
+        onClose: () => undefined,
+        onRerender: () => undefined,
+      });
+      emptyCard.render({
+        pendingQueue: [],
+        workStatus: {
+          state: null,
+          sessionTitle: null,
+          task: null,
+          sessionId: null,
+          roots: [
+            {
+              sessionId: 'u-root',
+              sessionTitle: null,
+              bucket: 'completed_unread',
+              state: 'success',
+              task: null,
+              reactivated: false,
+            },
+          ],
+        },
+      });
+    } finally {
+      if (globalDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = globalDocument;
+    }
+    const titles = elements.filter((row) => row.className.includes('card-session-title'));
+    assert.deepEqual(
+      titles.map((row) => row.text),
+      ['当前空闲'],
+      '空状态卡片保持状态文案',
+    );
+    const rootTitles = elements.filter((row) => row.className.includes('workflow-root-title'));
+    assert.deepEqual(
+      rootTitles.map((row) => row.text),
+      ['未命名会话'],
+      '根会话列表不再显示会话 ID',
+    );
   });
 
   it('会话内切换按钮文案区分条目：审批取工具名、补答加标识、普通提问取 header', () => {

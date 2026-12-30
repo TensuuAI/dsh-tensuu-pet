@@ -31,9 +31,12 @@
 
   let state = {
     counter: 0,
+    nowMs: 0,
+    sidebarAlignment: null,
     config: {
       enabled: true,
-      petName: '蓝毛小助手',
+      petBubbleMode: false,
+      petName: '',
       sizePx: 340,
       badgeAlign: 'right',
       autoExpandCard: false,
@@ -63,6 +66,10 @@
   let cardOpen = false;
   let menuOpen = false;
   let dragging = false;
+  // 气泡模式只隐藏鱼视觉与命中区域：该模式下视频始终不启动，鱼拖动在切换时终止。
+  let petBubbleMode = false;
+  let bubbleDragging = false;
+  let bubbleClickSuppressed = false;
   let dragMoved = false;
   let dragStartScreenX = 0;
   let dragStartScreenY = 0;
@@ -80,6 +87,7 @@
   }
 
   function playAnimation(name, oneShot = false) {
+    if (petBubbleMode) return;
     if (!name) return;
     oneShotAnimation = oneShot;
     const sameLoop = currentAnimation === name && !oneShot;
@@ -119,6 +127,7 @@
   });
 
   function applyAnimationVisual(visual) {
+    if (petBubbleMode) return;
     if (dragging) {
       playAnimation(picker.forDrag(), false);
       syncDragAlign();
@@ -231,6 +240,15 @@
   }
 
   function syncAnimation() {
+    if (petBubbleMode) {
+      if (!petVideoEl.paused) petVideoEl.pause();
+      if (petVideoEl.hasAttribute('src')) {
+        petVideoEl.removeAttribute('src');
+        currentAnimation = '';
+        petVideoEl.load();
+      }
+      return;
+    }
     if (dragging) {
       playAnimation(picker.forDrag(), false);
       syncDragAlign();
@@ -268,7 +286,7 @@
     if (idleRandomTimer) clearInterval(idleRandomTimer);
     idleRandomTimer = setInterval(
       () => {
-        if (!state.config?.idleRandomAnimations) return;
+        if (!state.config?.idleRandomAnimations || petBubbleMode) return;
         if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
         if (animationState.isOneShotActive()) return;
         animationState.startOneShot('idle');
@@ -301,7 +319,7 @@
     if (cardOpen || menuOpen) {
       rects.push({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight });
     }
-    bridge.setInteractiveRects(rects, dragging);
+    bridge.setInteractiveRects(rects, dragging || bubbleDragging);
   }
 
   async function apiJson(path, method = 'GET', payload) {
@@ -363,6 +381,28 @@
     petStageEl.style.setProperty('--video-width', `${sizePx}px`);
     petStageEl.style.width = `${Math.round(142 * scale)}px`;
     petStageEl.style.height = `${Math.round(148 * scale)}px`;
+    petBubbleMode = state.config?.petBubbleMode === true;
+    petStageEl.classList.toggle('bubble-mode', petBubbleMode);
+    petVideoEl.classList.toggle('hidden', petBubbleMode);
+    petStageEl.style.pointerEvents = petBubbleMode ? 'none' : '';
+    petStageEl.tabIndex = petBubbleMode ? -1 : 0;
+    if (petBubbleMode) {
+      petStageEl.removeAttribute('aria-label');
+      petStageEl.style.marginBottom = '0px';
+      petStageEl.style.marginRight = '0px';
+    } else {
+      petStageEl.setAttribute('aria-label', '天枢工作桌宠');
+      petStageEl.style.removeProperty('margin-bottom');
+      petStageEl.style.removeProperty('margin-right');
+    }
+    if (petBubbleMode) {
+      // 鱼在拖动中被切到气泡模式：终止这次鱼拖动，后续 pointerup 不再触发点击反馈或视频。
+      if (dragging) {
+        dragging = false;
+        dragMoved = false;
+      }
+      stopDragFootTracking();
+    }
     syncDragAlign();
   }
 
@@ -427,24 +467,33 @@
   function positionWorkflowBadges() {
     positionStatusBubble();
     if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
-    const petBox = petVideoEl.getBoundingClientRect();
     const badges = workflowBadgesEl.getBoundingClientRect();
-    if (!(badges.width > 0) || !(petBox.width > 0)) return;
-    const canvas = animationCanvasRect();
+    if (!(badges.width > 0) || !(badges.height > 0)) return;
+    workflowBadgesEl.classList.remove('align-left', 'align-center', 'align-right');
     const align = badgeAlignOf();
+    workflowBadgesEl.classList.add(`align-${align}`);
+    const canvas = animationCanvasRect();
     const gap = 9;
+    const bubbleRect = statusBubbleEl.getBoundingClientRect();
+    const bubbleVisible = !bubbleWrapEl.classList.contains('hidden') && bubbleRect.width > 0 && bubbleRect.height > 0;
+    if (petBubbleMode) {
+      // 气泡模式没有鱼身中线：角标一律贴画布右缘，紧贴气泡上方。
+      const left = clampStackLeft(canvas.right - badges.width, badges.width);
+      const top = Math.max(8, (bubbleVisible ? bubbleRect.top : 8 + gap + badges.height) - gap - badges.height);
+      workflowBadgesEl.style.left = `${Math.round(left)}px`;
+      workflowBadgesEl.style.top = `${Math.round(top)}px`;
+      return;
+    }
+    const petBox = petVideoEl.getBoundingClientRect();
+    if (!(petBox.width > 0)) return;
     const axis = petBox.left + petBox.width / 2;
     const rightEdge = canvas.right;
     let left = alignedStackLeft(badges.width, align, axis, rightEdge);
-    const bubbleRect = statusBubbleEl.getBoundingClientRect();
-    const bubbleVisible = !bubbleWrapEl.classList.contains('hidden') && bubbleRect.width > 0 && bubbleRect.height > 0;
     const bubbleTop = bubbleVisible ? bubbleRect.top : petBox.top;
     const clearTop = Math.min(bubbleTop, petBox.top);
     let top = clearTop - gap - badges.height;
     left = clampStackLeft(left, badges.width);
     top = Math.max(8, top);
-    workflowBadgesEl.classList.remove('align-left', 'align-center', 'align-right');
-    workflowBadgesEl.classList.add(`align-${align}`);
     workflowBadgesEl.style.left = `${Math.round(left)}px`;
     workflowBadgesEl.style.top = `${Math.round(top)}px`;
   }
@@ -473,12 +522,32 @@
     positionWorkflowBadges();
   }
 
+  let alignmentExpiryTimer = null;
+
+  /** 在静默长轮询之外为对齐快照安排一次性过期渲染，保证到期后隐藏计数。 */
+  function scheduleAlignmentExpiry() {
+    if (alignmentExpiryTimer) {
+      clearTimeout(alignmentExpiryTimer);
+      alignmentExpiryTimer = null;
+    }
+    const delay = window.TensuuStatusView.alignmentExpiryDelayOf(state.sidebarAlignment, Date.now());
+    if (delay === null) return;
+    alignmentExpiryTimer = setTimeout(() => {
+      alignmentExpiryTimer = null;
+      renderAll();
+    }, delay + 25);
+  }
+
   function renderAll() {
+    state.nowMs = Date.now();
     renderConfigVisuals();
     renderBubbleAndBadges();
     if (cardOpen) {
       workCardEl.classList.remove('hidden');
-      cardView.render(state);
+      cardView.render({
+        ...state,
+        workStatus: window.TensuuStatusView.effectiveWorkStatus(state),
+      });
     } else {
       workCardEl.classList.add('hidden');
     }
@@ -503,6 +572,8 @@
     const prevInterval = state.config?.idleAnimationIntervalSec;
     state = {
       counter: typeof snapshot?.counter === 'number' ? snapshot.counter : state.counter,
+      nowMs: Date.now(),
+      sidebarAlignment: sections.sidebarAlignment?.data ?? null,
       config: nextConfig,
       workStatus: nextWorkStatus,
       pendingQueue: nextItems,
@@ -517,6 +588,7 @@
       cardOpen = true;
     }
     cardView.syncPendingQueue(nextItems);
+    scheduleAlignmentExpiry();
 
     const notifyLeaf = sections.notify;
     if (notifyLeaf && typeof notifyLeaf.counter === 'number') {
@@ -579,6 +651,9 @@
       const next = curSize <= 280 ? 340 : curSize >= 400 ? 260 : 440;
       void apiJson('/config', 'PUT', { sizePx: next });
     });
+    addItem('气泡模式', cfg.petBubbleMode ? '开' : '关', () => {
+      void apiJson('/config', 'PUT', { petBubbleMode: !cfg.petBubbleMode });
+    });
     addItem('提问/审批自动弹卡', cfg.autoExpandCard ? '开' : '关', () => {
       void apiJson('/config', 'PUT', { autoExpandCard: !cfg.autoExpandCard });
     });
@@ -610,18 +685,78 @@
 
   // ===== 鼠标交互：点击、拖拽、右键 =====
   statusBubbleEl.addEventListener('click', () => {
+    if (bubbleClickSuppressed) {
+      bubbleClickSuppressed = false;
+      return;
+    }
     closeMenu();
     cardOpen = !cardOpen;
     renderAll();
   });
 
+  statusBubbleEl.addEventListener('contextmenu', (event) => {
+    if (!petBubbleMode) return;
+    event.preventDefault();
+    openMenu(event.clientX, event.clientY);
+  });
+
+  statusBubbleEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') bubbleClickSuppressed = false;
+  });
+
+  statusBubbleEl.addEventListener('pointerdown', (event) => {
+    // 气泡标签只要可见就支持拖拽，与是否显示鱼身无关；拖动由独立状态管理，不进入鱼身专用动画。
+    if (event.button !== 0) return;
+    bubbleClickSuppressed = false;
+    bubbleDragging = true;
+    dragMoved = false;
+    dragStartScreenX = event.screenX;
+    dragStartScreenY = event.screenY;
+    statusBubbleEl.setPointerCapture(event.pointerId);
+    reportInteractiveRects();
+  });
+
+  statusBubbleEl.addEventListener('pointermove', (event) => {
+    if (!bubbleDragging) return;
+    const dx = event.screenX - dragStartScreenX;
+    const dy = event.screenY - dragStartScreenY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      dragMoved = true;
+      dragStartScreenX = event.screenX;
+      dragStartScreenY = event.screenY;
+      bridge.moveWindowBy(dx, dy);
+    }
+  });
+
+  statusBubbleEl.addEventListener('pointerup', (event) => {
+    if (!bubbleDragging) return;
+    bubbleDragging = false;
+    try {
+      statusBubbleEl.releasePointerCapture(event.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+    if (dragMoved) bubbleClickSuppressed = true;
+    reportInteractiveRects();
+  });
+
+  const resetBubbleDrag = () => {
+    if (!bubbleDragging) return;
+    bubbleDragging = false;
+    reportInteractiveRects();
+  };
+  statusBubbleEl.addEventListener('pointercancel', resetBubbleDrag);
+  statusBubbleEl.addEventListener('lostpointercapture', resetBubbleDrag);
+
   petStageEl.addEventListener('contextmenu', (event) => {
     event.preventDefault();
+    if (petBubbleMode) return;
     openMenu(event.clientX, event.clientY);
   });
 
   petStageEl.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
+    if (petBubbleMode) return;
     closeMenu();
     dragging = true;
     dragMoved = false;

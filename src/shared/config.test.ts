@@ -13,6 +13,7 @@ describe('PetConfig', () => {
   it('fills defaults and keeps autoExpandCard false (non-intrusive click-to-expand)', () => {
     const defaults = defaultPetConfig();
     assert.equal(defaults.enabled, true);
+    assert.equal(defaults.petBubbleMode, false);
     assert.equal(defaults.autoExpandCard, false);
     assert.equal(defaults.notificationsEnabled, true);
     assert.equal(defaults.idleRandomAnimations, true);
@@ -20,6 +21,37 @@ describe('PetConfig', () => {
     assert.equal(defaults.alwaysOnTop, true);
     assert.equal(defaults.hideOnFullscreen, true);
     assert.equal(defaults.badgeAlign, 'right');
+    assert.equal(defaults.petName, '');
+  });
+
+  it('keeps petBubbleMode out of legacy configs and defaults it to false', () => {
+    const legacy = parsePetConfig({ idleQuietMode: true });
+    assert.equal(legacy.ok, true);
+    if (legacy.ok) {
+      assert.equal(legacy.config.petBubbleMode, false);
+      assert.equal(
+        'petBubbleMode' in (migrateLegacyPetConfig({ idleQuietMode: true }) as Record<string, unknown>),
+        false,
+      );
+    }
+  });
+
+  it('round-trips petBubbleMode through patches without touching other fields', () => {
+    const base = { ...defaultPetConfig(), sizePx: 440, idleAnimationIntervalSec: 42 };
+    const on = applyPetConfigPatch(base, { petBubbleMode: true });
+    assert.equal(on.ok, true);
+    if (!on.ok) return;
+    assert.equal(on.config.petBubbleMode, true);
+    assert.equal(on.config.sizePx, 440);
+    assert.equal(on.config.idleAnimationIntervalSec, 42);
+    assert.deepEqual(petConfigPatchSchema.parse({ petBubbleMode: true }), { petBubbleMode: true });
+    const off = applyPetConfigPatch(on.config, { petBubbleMode: false });
+    assert.equal(off.ok, true);
+    if (!off.ok) return;
+    assert.equal(off.config.petBubbleMode, false);
+    assert.equal(off.config.sizePx, 440);
+    const bad = applyPetConfigPatch(base, { petBubbleMode: 'yes' });
+    assert.equal(bad.ok, false);
   });
 
   it('migrates the legacy idleQuietMode flag into idleRandomAnimations', () => {
@@ -57,6 +89,9 @@ describe('PetConfig', () => {
     const legacy = { petName: '蓝毛小助手', idleRandomAnimations: true, idleQuietMode: true };
     const once = migrateLegacyPetConfig(legacy);
     assert.deepEqual(once, { petName: '蓝毛小助手', idleRandomAnimations: false });
+    const parsedOnce = parsePetConfig({ petName: '蓝毛小助手', idleRandomAnimations: false });
+    assert.equal(parsedOnce.ok, true);
+    if (parsedOnce.ok) assert.equal(parsedOnce.config.petName, '蓝毛小助手', '非空名称是有效自定义，原样保留');
     assert.deepEqual(migrateLegacyPetConfig(once), once);
     assert.deepEqual(migrateLegacyPetConfig(migrateLegacyPetConfig({})), {});
     const current = parsePetConfig(defaultPetConfig());
@@ -68,6 +103,42 @@ describe('PetConfig', () => {
     const parsed = parsePetConfig({ sizePx: 340 });
     assert.equal(parsed.ok, true);
     if (parsed.ok) assert.equal(parsed.config.badgeAlign, 'right');
+  });
+
+  it('normalizes petName: only blanks fold to empty, every non-blank name persists', () => {
+    const missing = parsePetConfig({ sizePx: 340 });
+    assert.equal(missing.ok, true);
+    if (missing.ok) assert.equal(missing.config.petName, '');
+
+    for (const blank of ['', '   ', '\u3000', '\n\t ']) {
+      const parsed = parsePetConfig({ petName: blank });
+      assert.equal(parsed.ok, true);
+      if (parsed.ok) assert.equal(parsed.config.petName, '', `空白名称 ${JSON.stringify(blank)} 应折算为空串`);
+    }
+
+    const custom = parsePetConfig({ petName: '  阿肥  ' });
+    assert.equal(custom.ok, true);
+    if (custom.ok) assert.equal(custom.config.petName, '阿肥');
+
+    const legacyNamed = parsePetConfig({ petName: '蓝毛小助手' });
+    assert.equal(legacyNamed.ok, true);
+    if (legacyNamed.ok) assert.equal(legacyNamed.config.petName, '蓝毛小助手', '手动输入的原厂同名也保留');
+
+    const longName = 'x'.repeat(33);
+    const tooLong = parsePetConfig({ petName: longName });
+    assert.equal(tooLong.ok, false);
+
+    const patchedCustom = applyPetConfigPatch(defaultPetConfig(), { petName: ' 大肥鱼二号 ' });
+    assert.equal(patchedCustom.ok, true);
+    if (patchedCustom.ok) assert.equal(patchedCustom.config.petName, '大肥鱼二号');
+
+    const patchedLegacy = applyPetConfigPatch(defaultPetConfig(), { petName: '蓝毛小助手' });
+    assert.equal(patchedLegacy.ok, true);
+    if (patchedLegacy.ok) assert.equal(patchedLegacy.config.petName, '蓝毛小助手', '补丁提交同名也原样保存');
+
+    const patchedBlank = applyPetConfigPatch(defaultPetConfig(), { petName: '   ' });
+    assert.equal(patchedBlank.ok, true);
+    if (patchedBlank.ok) assert.equal(patchedBlank.config.petName, '');
   });
 
   it('accepts left, center, and right badge alignment and rejects other values', () => {
@@ -86,6 +157,7 @@ describe('PetConfig', () => {
   it('keeps every non-default field when applying a single-field patch', () => {
     const parsed = parsePetConfig({
       enabled: false,
+      petBubbleMode: true,
       petName: '测试桌宠',
       sizePx: 440,
       corner: 'top-left',
@@ -114,6 +186,7 @@ describe('PetConfig', () => {
 
     const patches: Array<Partial<PetConfig>> = [
       { enabled: true },
+      { petBubbleMode: false },
       { petName: '另一只桌宠' },
       { sizePx: 260 },
       { corner: 'bottom-left' },
