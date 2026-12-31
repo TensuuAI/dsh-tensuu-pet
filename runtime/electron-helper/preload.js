@@ -26,16 +26,8 @@ contextBridge.exposeInMainWorld('tensuuPet', {
     ipcRenderer.send('pet:set-topmost', Boolean(flag));
   },
 
-  /** 把窗口相关配置同步给主进程（置顶、全屏隐藏）。 */
-  applyWindowConfig(config) {
-    ipcRenderer.send('pet:window-config', {
-      alwaysOnTop: config?.alwaysOnTop !== false,
-      hideOnFullscreen: config?.hideOnFullscreen !== false,
-    });
-  },
-
-  /** 把宿主最新配置同步给主进程，供托盘勾选状态刷新。 */
-  syncHostConfig(config) {
+  /** 状态配置单一入口：完整宿主配置交给主进程按有效字段去重后应用。 */
+  applyHostConfig(config) {
     ipcRenderer.send('pet:host-config', config && typeof config === 'object' ? config : {});
   },
 
@@ -61,5 +53,12 @@ contextBridge.exposeInMainWorld('tensuuPet', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('pet:tray-action', handler);
     return () => ipcRenderer.removeListener('pet:tray-action', handler);
+  },
+
+  /** 监听主窗口显示状态变化（隐藏/显示/最小化/恢复与首次加载）。 */
+  onVisibilityChange(callback) {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('pet:visibility', handler);
+    return () => ipcRenderer.removeListener('pet:visibility', handler);
   },
 });

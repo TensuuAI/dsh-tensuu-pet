@@ -90,7 +90,7 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.json': 'application/json; charset=utf-8',
 };
 
-const ALLOWED_BUCKETS: ReadonlySet<string> = new Set<AssetBucket>(['webm', 'pic', 'sound', 'root']);
+const ALLOWED_BUCKETS: ReadonlySet<string> = new Set<AssetBucket>(['webm', 'pic', 'sound', 'root', 'foot-index']);
 
 function jsonResponse(status: number, payload: unknown): RouteResult {
   return {

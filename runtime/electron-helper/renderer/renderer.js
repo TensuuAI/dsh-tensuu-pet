@@ -8,6 +8,7 @@
   const bridge = window.tensuuPet;
   if (!bridge) return;
   const API = bridge.apiBase;
+  let petHidden = false;
 
   const workCardEl = document.getElementById('work-card');
   const bubbleWrapEl = document.getElementById('bubble-wrap');
@@ -31,6 +32,13 @@
 
   let state = {
     counter: 0,
+    counters: {
+      config: -1,
+      workStatus: -1,
+      pendingQueue: -1,
+      sidebarAlignment: -1,
+      notify: -1,
+    },
     nowMs: 0,
     sidebarAlignment: null,
     config: {
@@ -89,6 +97,7 @@
   function playAnimation(name, oneShot = false) {
     if (petBubbleMode) return;
     if (!name) return;
+    if (name === picker.forDrag()) void fetchDragFootIndex(name);
     oneShotAnimation = oneShot;
     const sameLoop = currentAnimation === name && !oneShot;
     if (sameLoop) {
@@ -112,6 +121,29 @@
   const FOOT_BASELINE_SOURCE_HEIGHT_PX = 360;
   const FOOT_ALPHA_THRESHOLD = 128;
 
+  const dragFootIndexCache = window.TensuuDragFootIndex.createDragFootIndexCache({
+    apiBase: API,
+    fetchImpl: (url, init) => fetch(url, init),
+    getIndexedAssets: () => {
+      const names = [picker.forDrag()];
+      const idleName = picker.core && picker.core.idle;
+      if (idleName) names.push(idleName);
+      return names;
+    },
+  });
+
+  function fetchDragFootIndex(assetName) {
+    return dragFootIndexCache.fetchIndex(assetName);
+  }
+
+  function lookupDragFootRow(assetName, mediaTime) {
+    return dragFootIndexCache.lookup(assetName, mediaTime);
+  }
+
+  function prefetchDragFootIndex() {
+    dragFootIndexCache.prefetch();
+  }
+
   let footCanvas = null;
   let footCanvasContext = null;
   let dragFootRow = null;
@@ -127,6 +159,7 @@
   });
 
   function applyAnimationVisual(visual) {
+    if (petHidden) return;
     if (petBubbleMode) return;
     if (dragging) {
       playAnimation(picker.forDrag(), false);
@@ -209,7 +242,7 @@
     dragFootCallbackId = petVideoEl.requestVideoFrameCallback(onDragFootFrame);
   }
 
-  function onDragFootFrame() {
+  function onDragFootFrame(_now, metadata) {
     dragFootCallbackId = null;
     if (!dragFootTrackingActive()) {
       dragFootRow = null;
@@ -217,12 +250,19 @@
       return;
     }
     if (!dragFootUnavailable) {
-      try {
-        dragFootRow = measureDragFootRow();
-      } catch {
-        dragFootUnavailable = true;
-        dragFootRow = null;
+      const assetName = currentAnimation || picker.forDrag();
+      const mediaTime = metadata && Number.isFinite(metadata.mediaTime) ? metadata.mediaTime : petVideoEl.currentTime;
+      let row = lookupDragFootRow(assetName, mediaTime);
+      if (row === null) {
+        void fetchDragFootIndex(assetName);
+        try {
+          row = measureDragFootRow();
+        } catch {
+          dragFootUnavailable = true;
+          row = null;
+        }
       }
+      dragFootRow = row;
     }
     applyDragFootOffset(dragFootRow);
     armDragFootTracking();
@@ -255,10 +295,16 @@
       return;
     }
     syncDragAlign();
-    applyAnimationVisual(animationState.requestWorkState(state.workStatus?.state || null));
+    if (!petHidden) {
+      applyAnimationVisual(animationState.requestWorkState(state.workStatus?.state || null));
+    }
   }
 
   petVideoEl.addEventListener('ended', () => {
+    if (petHidden) {
+      petVideoEl.pause();
+      return;
+    }
     if (!oneShotAnimation) {
       // 循环视频偶发 ended 时立刻续播，避免工作状态卡在最后一帧。
       if (petVideoEl.loop) {
@@ -282,11 +328,19 @@
     positionWorkflowBadges();
   });
 
+  function stopIdleRandom() {
+    if (idleRandomTimer) {
+      clearInterval(idleRandomTimer);
+      idleRandomTimer = null;
+    }
+  }
+
   function scheduleIdleRandom() {
-    if (idleRandomTimer) clearInterval(idleRandomTimer);
+    stopIdleRandom();
+    if (petHidden || petBubbleMode) return;
     idleRandomTimer = setInterval(
       () => {
-        if (!state.config?.idleRandomAnimations || petBubbleMode) return;
+        if (petHidden || !state.config?.idleRandomAnimations || petBubbleMode) return;
         if (dragging || cardOpen || state.workStatus?.state || state.pendingQueue.length > 0) return;
         if (animationState.isOneShotActive()) return;
         animationState.startOneShot('idle');
@@ -294,6 +348,21 @@
       },
       Math.max(8, Number(state.config?.idleAnimationIntervalSec) || 18) * 1000,
     );
+  }
+
+  function applyHiddenState(hidden) {
+    if (petHidden === hidden) return;
+    petHidden = hidden;
+    if (hidden) {
+      stopIdleRandom();
+      stopAlignmentExpiryTimer();
+      if (animationState.isOneShotActive()) animationState.cancelOneShot();
+      if (!petVideoEl.paused) petVideoEl.pause();
+      return;
+    }
+    renderAll();
+    scheduleIdleRandom();
+    scheduleAlignmentExpiry();
   }
 
   function reportInteractiveRects() {
@@ -401,6 +470,8 @@
         dragging = false;
         dragMoved = false;
       }
+      stopIdleRandom();
+      if (animationState.isOneShotActive()) animationState.cancelOneShot();
       stopDragFootTracking();
     }
     syncDragAlign();
@@ -465,6 +536,8 @@
 
   /** 居右保持画布右缘；居中对齐人物中线；居左把居右位置沿人物中线镜像。 */
   function positionWorkflowBadges() {
+    // 隐藏期间跳过布局读取；恢复显示时 renderAll 会按最新状态重新定位。
+    if (petHidden) return;
     positionStatusBubble();
     if (!workflowBadgesEl || workflowBadgesEl.classList.contains('hidden')) return;
     const badges = workflowBadgesEl.getBoundingClientRect();
@@ -524,12 +597,17 @@
 
   let alignmentExpiryTimer = null;
 
-  /** 在静默长轮询之外为对齐快照安排一次性过期渲染，保证到期后隐藏计数。 */
-  function scheduleAlignmentExpiry() {
+  function stopAlignmentExpiryTimer() {
     if (alignmentExpiryTimer) {
       clearTimeout(alignmentExpiryTimer);
       alignmentExpiryTimer = null;
     }
+  }
+
+  /** 在静默长轮询之外为对齐快照安排一次性过期渲染，保证到期后隐藏计数。 */
+  function scheduleAlignmentExpiry() {
+    stopAlignmentExpiryTimer();
+    if (petHidden) return;
     const delay = window.TensuuStatusView.alignmentExpiryDelayOf(state.sidebarAlignment, Date.now());
     if (delay === null) return;
     alignmentExpiryTimer = setTimeout(() => {
@@ -538,7 +616,15 @@
     }, delay + 25);
   }
 
+  function sidebarViewIdentityOf(stateValue) {
+    const raw = stateValue?.sidebarAlignment;
+    if (!raw || raw.ready !== true) return null;
+    const fresh = window.TensuuStatusView.alignmentExpiryDelayOf(raw, stateValue.nowMs) !== null;
+    return JSON.stringify([raw.sessions ?? [], raw.counts ?? null, fresh]);
+  }
+
   function renderAll() {
+    if (petHidden) return;
     state.nowMs = Date.now();
     renderConfigVisuals();
     renderBubbleAndBadges();
@@ -558,51 +644,112 @@
     });
   }
 
+  function sectionCounterOf(section, fallback) {
+    return typeof section?.counter === 'number' ? section.counter : fallback;
+  }
+
   function handleIncomingSnapshot(snapshot, isInitial = false) {
     const sections = snapshot?.sections || {};
-    const nextConfig = sections.config?.data || state.config;
-    const nextWorkStatus = sections.workStatus?.data || state.workStatus;
-    const nextItems = Array.isArray(sections.pendingQueue?.data) ? sections.pendingQueue.data : [];
+    const prev = state;
+    const prevCounters = prev.counters;
+    const snapshotCounter = typeof snapshot?.counter === 'number' ? snapshot.counter : prev.counter;
+    const sectionCounters = {
+      config: sectionCounterOf(sections.config, prevCounters.config),
+      workStatus: sectionCounterOf(sections.workStatus, prevCounters.workStatus),
+      pendingQueue: sectionCounterOf(sections.pendingQueue, prevCounters.pendingQueue),
+      sidebarAlignment: sectionCounterOf(sections.sidebarAlignment, prevCounters.sidebarAlignment),
+      notify: sectionCounterOf(sections.notify, prevCounters.notify),
+    };
+    const sectionReset = Object.keys(sectionCounters).some(
+      (key) => prevCounters[key] >= 0 && sectionCounters[key] < prevCounters[key],
+    );
+    const reset = isInitial || (prev.counter > 0 && snapshotCounter < prev.counter) || sectionReset;
+    const configChanged = reset || sectionCounters.config !== prevCounters.config;
+    const workStatusChanged = reset || sectionCounters.workStatus !== prevCounters.workStatus;
+    const pendingQueueChanged = reset || sectionCounters.pendingQueue !== prevCounters.pendingQueue;
+    const sidebarChanged = reset || sectionCounters.sidebarAlignment !== prevCounters.sidebarAlignment;
 
-    const prevIds = seenInteractionIds;
-    const nextIds = new Set(nextItems.map((i) => i.id));
-    const hasNewInteraction = !isInitial && nextItems.some((i) => !prevIds.has(i.id));
-    seenInteractionIds = nextIds;
+    const nextConfig = configChanged && sections.config?.data ? sections.config.data : prev.config;
+    const nextWorkStatus = workStatusChanged && sections.workStatus?.data ? sections.workStatus.data : prev.workStatus;
+    const nextItems =
+      pendingQueueChanged && Array.isArray(sections.pendingQueue?.data)
+        ? sections.pendingQueue.data
+        : prev.pendingQueue;
+    const nextSidebar = sidebarChanged
+      ? Object.prototype.hasOwnProperty.call(sections.sidebarAlignment ?? {}, 'data')
+        ? sections.sidebarAlignment.data
+        : null
+      : prev.sidebarAlignment;
 
-    const prevInterval = state.config?.idleAnimationIntervalSec;
+    let hasNewInteraction = false;
+    let newestInteraction = null;
+    if (pendingQueueChanged) {
+      const prevIds = seenInteractionIds;
+      const nextIds = new Set(nextItems.map((i) => i.id));
+      if (!isInitial && !reset) {
+        newestInteraction = nextItems.find((i) => !prevIds.has(i.id)) || null;
+        hasNewInteraction = newestInteraction !== null;
+      }
+      seenInteractionIds = nextIds;
+    }
+
+    const prevInterval = prev.config?.idleAnimationIntervalSec;
     state = {
-      counter: typeof snapshot?.counter === 'number' ? snapshot.counter : state.counter,
+      counter: snapshotCounter,
       nowMs: Date.now(),
-      sidebarAlignment: sections.sidebarAlignment?.data ?? null,
+      counters: sectionCounters,
+      sidebarAlignment: nextSidebar,
       config: nextConfig,
       workStatus: nextWorkStatus,
       pendingQueue: nextItems,
     };
-    bridge.applyWindowConfig?.(nextConfig);
-    bridge.syncHostConfig?.(nextConfig);
-    if (prevInterval !== nextConfig?.idleAnimationIntervalSec) scheduleIdleRandom();
 
-    if (hasNewInteraction && state.config?.autoExpandCard) {
-      const newest = nextItems.find((i) => !prevIds.has(i.id));
-      if (newest) cardView.selectInteraction(newest.id);
-      cardOpen = true;
+    if (configChanged) {
+      bridge.applyHostConfig(state.config);
+      const nextBubbleMode = state.config?.petBubbleMode === true;
+      if (nextBubbleMode !== petBubbleMode) {
+        petBubbleMode = nextBubbleMode;
+        // 进入气泡模式停用随机动画计时器；退出后恢复调度。
+        if (petBubbleMode) {
+          stopIdleRandom();
+          if (animationState.isOneShotActive()) animationState.cancelOneShot();
+        } else {
+          scheduleIdleRandom();
+        }
+      }
+      if (prevInterval !== state.config?.idleAnimationIntervalSec) scheduleIdleRandom();
     }
-    cardView.syncPendingQueue(nextItems);
-    scheduleAlignmentExpiry();
+
+    if (pendingQueueChanged) {
+      if (hasNewInteraction && state.config?.autoExpandCard && newestInteraction) {
+        cardView.selectInteraction(newestInteraction.id);
+        cardOpen = true;
+      }
+      cardView.syncPendingQueue(state.pendingQueue);
+    }
+    const sidebarIdentityChanged = sidebarViewIdentityOf(state) !== sidebarViewIdentityOf(prev);
+    if (sidebarChanged) scheduleAlignmentExpiry();
 
     const notifyLeaf = sections.notify;
     if (notifyLeaf && typeof notifyLeaf.counter === 'number') {
-      if (isInitial) {
+      if (reset) {
         seenNotifyCounter = notifyLeaf.counter;
-      } else if (notifyLeaf.counter > seenNotifyCounter && notifyLeaf.data) {
+      } else if (notifyLeaf.counter > seenNotifyCounter) {
         seenNotifyCounter = notifyLeaf.counter;
-        if (state.config?.notificationsEnabled !== false) {
+        if (notifyLeaf.data && state.config?.notificationsEnabled !== false) {
           bridge.showNativeNotification(notifyLeaf.data);
         }
       }
     }
 
-    renderAll();
+    if (reset || configChanged || workStatusChanged || pendingQueueChanged || sidebarIdentityChanged) {
+      if (petHidden) {
+        // 隐藏期间跳过布局与全量渲染：仅轻量更新气泡/角标文本；状态、待办、通知与过期计时已在上方同步。
+        renderBubbleAndBadges();
+        return;
+      }
+      renderAll();
+    }
   }
 
   // ===== 右键快捷菜单 =====
@@ -863,6 +1010,7 @@
   async function bootstrap() {
     const animRes = await apiJson('/animations');
     if (animRes.ok && animRes.data) picker.loadCatalog(animRes.data);
+    prefetchDragFootIndex();
 
     const first = await apiJson('/state');
     if (first.ok && first.data) {
@@ -888,8 +1036,13 @@
   }
 
   window.addEventListener('resize', () => {
+    if (petHidden) return;
     positionWorkflowBadges();
     reportInteractiveRects();
+  });
+
+  bridge.onVisibilityChange?.((payload) => {
+    applyHiddenState(payload?.hidden !== false);
   });
 
   void bootstrap();

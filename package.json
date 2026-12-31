@@ -1,6 +1,6 @@
 {
   "name": "@tensuuai/dsh-tensuu-pet",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "description": "面向日常工作流的 DSH 桌面透明桌宠：提问提醒与卡片内直答、权限审批一键拍板、多会话队列与工作状态联动。",
   "icon": "assets/logo.png",
   "keywords": [
@@ -60,6 +60,7 @@
     "assets/pic",
     "assets/sound",
     "assets/logo.png",
+    "assets/foot-index",
     "locale/*.json",
     "cordis.patch.yml"
   ],
@@ -123,5 +124,8 @@
     "tsdown": "0.15.12",
     "typescript": "5.9.3",
     "typescript-eslint": "8.54.0"
+  },
+  "optionalDependencies": {
+    "koffi": "3.1.1"
   }
 }

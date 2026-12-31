@@ -10,10 +10,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { BrowserWindow, Notification, app, ipcMain, nativeImage, protocol, screen } = require('electron');
 const { createBridge } = require('./main/bridge.js');
+const { createConfigSync } = require('./main/config-sync.js');
+const { createFullscreenVisibility } = require('./main/fullscreen-visibility.js');
 const { sessionNotifyTag } = require('./main/notify-tag.js');
 const { createTray } = require('./main/tray.js');
 const { createSingleInstance } = require('./platform/single-instance.js');
 const { foregroundIsFullscreen } = require('./platform/fullscreen-watch.js');
+const { attachVisibilityBridge } = require('./visibility-bridge.js');
 const { dshHomeDir, resolveUserDataDir } = require('./main/user-data.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./platform/host-liveness.js');
 const { POINTER_POLL_MS } = require('./platform/pointer-target.js');
@@ -71,7 +74,7 @@ let mainWin = null;
 /** @type {((action: string) => { ok: boolean; delivery?: string; error?: { code: string; message: string } }) | null} */
 let controlAction = null;
 let trayCtrl = null;
-let latestConfig = {};
+let configSync = null;
 let interactiveRects = [];
 let isDragging = false;
 let isIgnoringMouse = true;
@@ -81,14 +84,13 @@ let taskbarTimer = null;
 let shuttingDown = false;
 let instanceLock = null;
 let standbyTimer = null;
-let fullscreenTimer = null;
-let configPollTimer = null;
-let hiddenForFullscreen = false;
-let userHidden = false;
 let windowAlwaysOnTop = true;
-let hideOnFullscreen = true;
 /** @type {Map<string, Electron.Notification>} */
 const sessionNotifications = new Map();
+const fullscreenVisibility = createFullscreenVisibility({
+  detect: () => foregroundIsFullscreen(screen.getAllDisplays()),
+  getWindow: () => mainWin,
+});
 
 function shutdown() {
   if (shuttingDown) return;
@@ -97,8 +99,8 @@ function shutdown() {
   if (hostTimer) clearInterval(hostTimer);
   if (taskbarTimer) clearInterval(taskbarTimer);
   if (standbyTimer) clearInterval(standbyTimer);
-  if (fullscreenTimer) clearInterval(fullscreenTimer);
-  if (configPollTimer) clearInterval(configPollTimer);
+  fullscreenVisibility.dispose();
+  configSync?.stopFallback();
   instanceLock?.release();
   trayCtrl?.destroy();
   bridge.close();
@@ -209,6 +211,7 @@ function createWindow() {
   mainWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: false });
   mainWin.setIgnoreMouseEvents(true, { forward: true });
   isIgnoringMouse = true;
+  attachVisibilityBridge(mainWin);
 
   const win = mainWin;
   let loaded = false;
@@ -235,16 +238,22 @@ function createWindow() {
     if (action === 'reset') win.setBounds(resetWindowBounds(screen.getPrimaryDisplay().workArea), false);
     if (win.isMinimized()) win.restore();
     win.showInactive();
+    fullscreenVisibility.explicitShow();
     if (action === 'card') win.webContents.send('pet:tray-action', { action: 'toggle-card' });
     reportWindow();
     return { ok: true, delivery: action === 'card' ? 'dispatched' : 'applied' };
   };
   for (const event of ['show', 'hide', 'move', 'restore', 'minimize']) win.on(event, reportWindow);
+  for (const event of ['show', 'hide', 'closed']) win.on(event, () => fullscreenVisibility.invalidate());
   screen.on('display-removed', reportWindow);
   screen.on('display-metrics-changed', reportWindow);
   win.webContents.on('did-finish-load', () => {
     loaded = true;
     reportWindow();
+    void configSync?.handleRendererReload();
+  });
+  win.on('show', () => {
+    void configSync?.handleWindowShown();
   });
   win.webContents.on('render-process-gone', () => {
     if (!shuttingDown) app.exit(1);
@@ -259,34 +268,6 @@ function applyAlwaysOnTop(onTop) {
   windowAlwaysOnTop = Boolean(onTop);
   if (!mainWin || mainWin.isDestroyed()) return;
   mainWin.setAlwaysOnTop(windowAlwaysOnTop, windowAlwaysOnTop ? topmostLevel(process.platform) : 'normal');
-}
-
-function startFullscreenWatch() {
-  if (fullscreenTimer) clearInterval(fullscreenTimer);
-  fullscreenTimer = setInterval(() => {
-    void syncFullscreenVisibility();
-  }, 1500);
-  fullscreenTimer.unref?.();
-}
-
-async function syncFullscreenVisibility() {
-  if (!mainWin || mainWin.isDestroyed() || !hideOnFullscreen) {
-    if (hiddenForFullscreen && mainWin && !mainWin.isDestroyed() && !userHidden) {
-      mainWin.show();
-      hiddenForFullscreen = false;
-    }
-    return;
-  }
-  const fullscreen = await foregroundIsFullscreen(screen.getAllDisplays());
-  if (fullscreen && mainWin.isVisible()) {
-    mainWin.hide();
-    hiddenForFullscreen = true;
-    return;
-  }
-  if (!fullscreen && hiddenForFullscreen && !userHidden) {
-    mainWin.show();
-    hiddenForFullscreen = false;
-  }
 }
 
 function resolveNotificationIcon(iconNameOrKind) {
@@ -324,14 +305,8 @@ function registerIpc() {
     applyAlwaysOnTop(Boolean(flag));
   });
 
-  ipcMain.on('pet:window-config', (_event, payload) => {
-    hideOnFullscreen = payload?.hideOnFullscreen !== false;
-    applyAlwaysOnTop(payload?.alwaysOnTop !== false);
-    void syncFullscreenVisibility();
-  });
-
   ipcMain.on('pet:host-config', (_event, payload) => {
-    applyHostConfig(payload);
+    configSync.applyHostConfig(payload);
   });
 
   ipcMain.on('pet:request-focus', () => {
@@ -382,8 +357,8 @@ function registerIpc() {
   });
 }
 
-function ensureTray() {
-  const wantTray = latestConfig.trayEnabled !== false;
+function ensureTray(trayEnabled) {
+  const wantTray = trayEnabled !== false;
   if (!wantTray) {
     trayCtrl?.destroy();
     trayCtrl = null;
@@ -400,74 +375,63 @@ function ensureTray() {
       onToggleVisible: () => {
         if (!mainWin || mainWin.isDestroyed()) return;
         if (mainWin.isVisible()) {
-          userHidden = true;
+          fullscreenVisibility.markUserHidden();
           mainWin.hide();
         } else {
-          userHidden = false;
-          hiddenForFullscreen = false;
+          fullscreenVisibility.explicitShow();
           mainWin.show();
         }
       },
       onOpenCard: () => {
         if (!mainWin || mainWin.isDestroyed()) return;
-        if (!mainWin.isVisible()) mainWin.show();
+        if (!mainWin.isVisible()) {
+          fullscreenVisibility.explicitShow();
+          mainWin.show();
+        }
         mainWin.webContents.send('pet:tray-action', { action: 'open-card' });
       },
       onRevealHost: () => {
         void bridge.request('POST', '/dsh-tensuu-pet/reveal');
       },
       onUpdateConfig: (patch) => {
-        latestConfig = { ...latestConfig, ...patch };
-        trayCtrl?.refresh();
-        void bridge.request('PUT', '/dsh-tensuu-pet/config', JSON.stringify(patch));
+        void configSync.updateFromTray(patch);
       },
-      getConfig: () => latestConfig,
+      getConfig: () => configSync.getConfig(),
     });
   } catch {
     trayCtrl = null;
   }
 }
 
-function applyHostConfig(next) {
-  if (!next || typeof next !== 'object') return;
-  latestConfig = { ...latestConfig, ...next };
-  hideOnFullscreen = latestConfig.hideOnFullscreen !== false;
-  applyAlwaysOnTop(latestConfig.alwaysOnTop !== false);
-  ensureTray();
-  void syncFullscreenVisibility();
-}
-
-async function syncConfigFromHost() {
-  try {
-    const res = await bridge.request('GET', '/dsh-tensuu-pet/config');
-    if (res.status === 200 && res.body) {
-      applyHostConfig(JSON.parse(res.body));
-    }
-  } catch {
-    /* 忽略初始同步失败 */
-  }
-}
-
-function startConfigPoll() {
-  if (configPollTimer) clearInterval(configPollTimer);
-  configPollTimer = setInterval(() => {
-    void syncConfigFromHost();
-  }, 2000);
-  configPollTimer.unref?.();
+function initConfigSync() {
+  configSync = createConfigSync({
+    fetchConfig: async () => {
+      const res = await bridge.request('GET', '/dsh-tensuu-pet/config');
+      if (res.status === 200 && res.body) return { ok: true, config: JSON.parse(res.body) };
+      return { ok: false };
+    },
+    putConfig: async (patch) => {
+      const res = await bridge.request('PUT', '/dsh-tensuu-pet/config', JSON.stringify(patch));
+      return { ok: res.status >= 200 && res.status < 300 };
+    },
+    applyWindow: (alwaysOnTop) => applyAlwaysOnTop(alwaysOnTop),
+    syncFullscreen: (nextHideOnFullscreen) => fullscreenVisibility.setHideOnFullscreen(nextHideOnFullscreen),
+    ensureTray: (trayEnabled) => ensureTray(trayEnabled),
+    refreshTray: () => trayCtrl?.refresh(),
+  });
 }
 
 async function bootDesktopPet() {
   bridge.registerProtocol(protocol);
   await bridge.start();
   registerIpc();
+  initConfigSync();
   createWindow();
   startPointerPoll();
-  startFullscreenWatch();
-  await syncConfigFromHost();
-  hideOnFullscreen = latestConfig.hideOnFullscreen !== false;
-  applyAlwaysOnTop(latestConfig.alwaysOnTop !== false);
-  ensureTray();
-  startConfigPoll();
+  fullscreenVisibility.start();
+  await configSync.syncFromHost();
+  configSync.applyHostConfig({});
+  configSync.startFallback();
 
   if (
     shouldRunTaskbarWatchdog(

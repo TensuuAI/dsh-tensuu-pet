@@ -49,7 +49,7 @@ export function helperRuntimeDir(root = PACKAGE_ROOT): string {
 }
 
 /** 允许通过路由访问的静态素材子目录白名单。 */
-export type AssetBucket = 'webm' | 'pic' | 'sound' | 'root';
+export type AssetBucket = 'webm' | 'pic' | 'sound' | 'root' | 'foot-index';
 
 /**
  * 在白名单素材子目录下解析绝对路径，并严格阻断路径穿越。
